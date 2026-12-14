@@ -1,0 +1,476 @@
+"""황소티비 도메인 자동점검.
+
+한국 IP(NordVPN 한국 서버, 깃허브 Actions에서 매번 다른 서버로 연결)로
+아래 4곳에 걸린 주소를 모아서 실제로 열리는지 확인하고 텔레그램 채널로 보고한다.
+
+  1) 워드프레스 랜딩페이지 (페이지 자체 + 페이지 안의 제휴 배너 주소)
+  2) 황소티비 메인화면 (사이트 자체 + 켜져 있는 팝업의 연결 주소)
+  3) 스폰서 제휴사 화면 (각 제휴업체 방문 주소 전부)
+  4) 텔레그램 채널에 올라간 제휴업체 주소 (최근 N시간 글의 본문 링크 + 버튼 링크)
+
+환경변수
+  TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID  보고를 보낼 봇·채널 (없으면 화면에만 출력)
+  EXPECT_COUNTRY=KR                     출구 IP가 이 나라가 아니면 점검하지 않고 경고만 보냄
+  VPN_SERVER                            워크플로가 연결한 NordVPN 서버 이름(보고에 표시)
+  DRY_RUN=1                             텔레그램으로 보내지 않고 화면에만 출력
+"""
+import concurrent.futures as cf
+import html
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urljoin, urlsplit
+
+import requests
+
+KST = timezone(timedelta(hours=9))
+HERE = os.path.dirname(os.path.abspath(__file__))
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+HEADERS = {
+    "User-Agent": UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8",
+    "Cache-Control": "no-cache",
+}
+TIMEOUT = 15
+SOURCES = {
+    "landing": "워드프레스 랜딩",
+    "main": "메인화면·팝업",
+    "partners": "스폰서 제휴사",
+    "telegram": "텔레그램 채널",
+}
+ICON = {"up": "✅", "warn": "⚠️", "down": "❌", "redir": "🔀"}
+
+KOREA_BLOCK_HOST = re.compile(r"(^|\.)warning\.or\.kr$", re.I)
+KOREA_BLOCK_TEXT = re.compile(r"warning\.or\.kr|불법[·・ ]?유해정보|방송통신심의위원회", re.I)
+BOT_BLOCK_TEXT = re.compile(r"attention required|just a moment|checking your browser|cf-error|"
+                            r"cloudflare|access denied|incapsula|datadome", re.I)
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def load_config():
+    with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def host_of(url):
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def bare_host(h):
+    return re.sub(r"^(www|m)\.", "", (h or "").lower())
+
+
+def same_site(a, b):
+    return bare_host(a) == bare_host(b)
+
+
+def excluded(url, cfg):
+    h = host_of(url)
+    if not h or not url.lower().startswith(("http://", "https://")):
+        return True
+    for ex in cfg["exclude_hosts"]:
+        if h == ex or h.endswith("." + ex):
+            return True
+    return False
+
+
+# ───────────────────────── 주소 모으기 ─────────────────────────
+
+class Targets:
+    """점검할 주소 → 어디서 발견했는지(출처 목록, 설명)"""
+
+    def __init__(self):
+        self.items = {}  # url -> {"sources": set, "labels": set}
+        self.notes = {k: [] for k in SOURCES}  # 출처별 안내 문구
+        self.counts = {k: 0 for k in SOURCES}
+
+    def add(self, url, source, label=""):
+        url = url.strip()
+        it = self.items.setdefault(url, {"sources": set(), "labels": set()})
+        if source not in it["sources"]:
+            self.counts[source] += 1
+        it["sources"].add(source)
+        if label:
+            it["labels"].add(label[:30])
+
+
+def external_links(page, cfg):
+    """렌더링된 페이지에서 바깥으로 나가는 링크(제외 목록 빼고)"""
+    links = page.eval_on_selector_all(
+        "a[href]",
+        "els => els.map(e => [e.href, (e.getAttribute('aria-label') || e.innerText || e.title || '').trim()])")
+    out = []
+    for href, text in links:
+        href = href.split("#")[0] if href.endswith("#") else href
+        if not excluded(href, cfg):
+            out.append((href, re.sub(r"\s+", " ", text)))
+    return out
+
+
+def parse_popups(page_html):
+    """메인 페이지에 박혀 있는 설정값에서 팝업 목록을 꺼낸다 (켜진 것만)"""
+    text = page_html.replace('\\"', '"').replace("\\/", "/")
+    i = text.find('"popups":[')
+    if i < 0:
+        return None
+    try:
+        arr, _ = json.JSONDecoder().raw_decode(text[i + len('"popups":'):])
+    except ValueError:
+        return None
+    return [p for p in arr if isinstance(p, dict) and p.get("active") and not p.get("deleted")]
+
+
+def goto(page, url):
+    try:
+        page.goto(url, wait_until="networkidle", timeout=45000)
+    except Exception:
+        # networkidle 이 안 와도(광고 스크립트 등) 화면은 떠 있을 수 있다
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=10000)
+        except Exception:
+            return False
+    page.wait_for_timeout(2500)
+    return True
+
+
+def collect_web(cfg, t):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(locale="ko-KR", user_agent=UA, viewport={"width": 1366, "height": 900})
+        page = ctx.new_page()
+
+        # 1) 워드프레스 랜딩
+        for url in cfg["landing_urls"]:
+            t.add(url, "landing", "랜딩 페이지")
+            if not goto(page, url):
+                t.notes["landing"].append(f"{host_of(url)} 화면을 못 불러와 배너 주소를 못 모음")
+                continue
+            for href, text in external_links(page, cfg):
+                if not same_site(host_of(href), host_of(url)):
+                    t.add(href, "landing", text or "배너")
+
+        # 2) 메인화면 + 팝업
+        main = cfg["main_url"]
+        t.add(main, "main", "황소티비 메인")
+        if goto(page, main):
+            pops = parse_popups(page.content())
+            if pops is None:
+                t.notes["main"].append("팝업 설정을 읽지 못함(사이트 구조 변경?)")
+            else:
+                linked = [p for p in pops if (p.get("href") or "").strip()]
+                if not pops:
+                    t.notes["main"].append("지금 켜진 팝업 없음")
+                elif not linked:
+                    t.notes["main"].append(f"켜진 팝업 {len(pops)}개 (연결 주소 없음)")
+                for p in linked:
+                    href = urljoin(main, p["href"].strip())
+                    if not excluded(href, cfg):
+                        t.add(href, "main", "팝업 · " + (p.get("title") or ""))
+            # 화면에 실제로 떠 있는 팝업/모달 안의 링크도 함께 (설정값과 겹치면 한 번만)
+            for href in page.eval_on_selector_all(
+                    "[class*=popup i] a[href], [id*=popup i] a[href], [class*=modal i] a[href], dialog a[href]",
+                    "els => els.filter(e => e.offsetParent).map(e => e.href)"):
+                if not excluded(href, cfg):
+                    t.add(href, "main", "팝업")
+        else:
+            t.notes["main"].append("메인 화면을 못 불러와 팝업 주소를 못 모음")
+
+        # 3) 스폰서 제휴사 (목록 화면 + 각 업체 상세 화면)
+        purl = cfg["partners_url"]
+        if goto(page, purl):
+            details = set()
+            for href, text in external_links(page, cfg):
+                t.add(href, "partners", text)
+            for href in page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)"):
+                if re.search(r"/partners/events/ce-[\w-]+/?$", href) and same_site(host_of(href), host_of(purl)):
+                    details.add(href.split("#")[0])
+            for d in sorted(details):
+                if goto(page, d):
+                    for href, text in external_links(page, cfg):
+                        t.add(href, "partners", text)
+            if not t.counts["partners"]:
+                t.notes["partners"].append("제휴업체 주소를 하나도 못 찾음(화면 구조 변경?)")
+        else:
+            t.notes["partners"].append("스폰서 제휴사 화면을 못 불러옴")
+
+        browser.close()
+
+
+TG_MSG = re.compile(r'<div class="tgme_widget_message_wrap.*?(?=<div class="tgme_widget_message_wrap|$)', re.S)
+
+
+def collect_telegram(cfg, t):
+    since = datetime.now(timezone.utc) - timedelta(hours=cfg["telegram_lookback_hours"])
+    for ch in cfg["telegram_channels"]:
+        before, posts, pages = None, 0, 0
+        while pages < cfg["telegram_max_pages"]:
+            url = f"https://t.me/s/{ch}" + (f"?before={before}" if before else "")
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+                r.raise_for_status()
+            except requests.RequestException as e:
+                t.notes["telegram"].append(f"@{ch} 글 목록을 못 읽음 ({type(e).__name__})")
+                break
+            pages += 1
+            blocks = TG_MSG.findall(r.text)
+            if not blocks:
+                break
+            ids, old = [], False
+            for b in blocks:
+                m = re.search(r'data-post="[^/"]+/(\d+)"', b)
+                tm = re.search(r'<time datetime="([^"]+)"', b)
+                if not m:
+                    continue
+                pid = int(m.group(1))
+                ids.append(pid)
+                if tm and datetime.fromisoformat(tm.group(1)) < since:
+                    old = True
+                    continue
+                posts += 1
+                for href in re.findall(r'<a[^>]+href="(https?://[^"]+)"', b):
+                    href = html.unescape(href)
+                    if not excluded(href, cfg):
+                        t.add(href, "telegram", f"@{ch}/{pid}")
+            if old or not ids:
+                break
+            before = min(ids)
+        t.notes["telegram"].append(f"@{ch} 최근 {cfg['telegram_lookback_hours']}시간 글 {posts}개 확인")
+
+
+# ───────────────────────── 접속 점검 ─────────────────────────
+
+def judge_status(code):
+    if code in (403, 429, 503):
+        return "warn", f"제한응답({code})"
+    if code == 451:
+        return "down", "차단(451)"
+    if code == 404:
+        return "down", "접속실패(404 없는 페이지)"
+    if code >= 500:
+        return "down", f"접속실패(서버오류 {code})"
+    if code >= 400:
+        return "down", f"접속실패(HTTP {code})"
+    return "up", "정상"
+
+
+def describe_error(e):
+    s = f"{type(e).__name__} {e}"
+    if isinstance(e, requests.Timeout) or re.search(r"timed? ?out", s, re.I):
+        return "접속실패(타임아웃)"
+    if re.search(r"NameResolution|Name or service not known|nodename nor servname|getaddrinfo", s):
+        return "접속실패(주소를 찾을 수 없음)"
+    if isinstance(e, requests.exceptions.SSLError) or re.search(r"SSL|certificate", s, re.I):
+        return "접속실패(보안인증서 오류)"
+    if re.search(r"refused", s, re.I):
+        return "접속실패(연결 거부)"
+    if re.search(r"reset|aborted|RemoteDisconnected", s, re.I):
+        return "접속실패(연결 끊김)"
+    if isinstance(e, requests.TooManyRedirects):
+        return "접속실패(리다이렉트 반복)"
+    return "접속실패(" + type(e).__name__ + ")"
+
+
+def check_one(url):
+    started = time.time()
+    last = None
+    for attempt in range(2):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True, stream=True)
+            ms = int((time.time() - started) * 1000)
+            peek = ""
+            if r.status_code in (403, 429, 503):
+                try:
+                    peek = r.raw.read(4000, decode_content=True).decode("utf-8", "ignore")
+                except Exception:
+                    peek = ""
+            r.close()
+            final = r.url
+            res = {"url": url, "http": r.status_code, "final": final, "ms": ms, "redirect": ""}
+            if KOREA_BLOCK_HOST.search(host_of(final)) or KOREA_BLOCK_TEXT.search(peek):
+                return {**res, "status": "down", "note": "한국에서 차단됨(심의 차단 안내 페이지)"}
+            if r.status_code in (403, 429, 503) and (
+                    r.headers.get("cf-ray") or "cloudflare" in r.headers.get("server", "").lower()
+                    or BOT_BLOCK_TEXT.search(peek)):
+                # 사이트 방화벽(사람 확인 화면) = 한국에서 서버까지는 잘 닿았다는 뜻 → 정상
+                return {**res, "status": "up", "note": "정상", "botwall": True}
+            status, note = judge_status(r.status_code)
+            if status == "up" and not same_site(host_of(final), host_of(url)):
+                return {**res, "status": "redir", "note": "다른 주소로 넘어감", "redirect": host_of(final)}
+            return {**res, "status": status, "note": note}
+        except requests.RequestException as e:
+            last = e
+            if attempt == 0:
+                time.sleep(2)
+    return {"url": url, "http": 0, "final": "", "ms": int((time.time() - started) * 1000),
+            "status": "down", "note": describe_error(last), "redirect": ""}
+
+
+def browser_recheck(results):
+    """1차에서 '이상/제한'으로 나온 주소만 진짜 크롬으로 다시 열어본다 (오탐 줄이기)"""
+    targets = [r for r in results if r["status"] in ("down", "warn") and "심의 차단" not in r["note"]]
+    if not targets:
+        return
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(locale="ko-KR", user_agent=UA, ignore_https_errors=False)
+        for r in targets:
+            page = ctx.new_page()
+            try:
+                resp = page.goto(r["url"], wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(3000)
+                final = page.url
+                code = resp.status if resp else 0
+                body = page.content()[:20000]
+                if KOREA_BLOCK_HOST.search(host_of(final)) or KOREA_BLOCK_TEXT.search(body):
+                    r.update(status="down", note="한국에서 차단됨(심의 차단 안내 페이지)", final=final)
+                elif code and (code < 400 or BOT_BLOCK_TEXT.search(body)):
+                    if same_site(host_of(final), host_of(r["url"])):
+                        r.update(status="up", note="정상(브라우저 확인)", final=final, http=code)
+                    else:
+                        r.update(status="redir", note="다른 주소로 넘어감(브라우저 확인)",
+                                 redirect=host_of(final), final=final, http=code)
+            except Exception:
+                pass  # 브라우저로도 안 열리면 1차 판정 유지
+            finally:
+                page.close()
+        browser.close()
+
+
+# ───────────────────────── 한국 IP 확인 ─────────────────────────
+
+def exit_ip():
+    for u in ("https://ipinfo.io/json", "https://ipapi.co/json/"):
+        try:
+            d = requests.get(u, timeout=10, headers={"User-Agent": UA}).json()
+            return {"ip": d.get("ip", ""), "country": d.get("country") or d.get("country_code", ""),
+                    "city": d.get("city", ""), "org": d.get("org", "")}
+        except Exception:
+            continue
+    return {"ip": "", "country": "", "city": "", "org": ""}
+
+
+# ───────────────────────── 텔레그램 보고 ─────────────────────────
+
+def short(url, n=60):
+    s = re.sub(r"^https?://(www\.)?", "", url).rstrip("/")
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def esc(s):
+    return html.escape(str(s), quote=False)
+
+
+def build_report(cfg, ipinfo, t, results):
+    now = datetime.now(KST)
+    by_url = {r["url"]: r for r in results}
+    cnt = {k: sum(1 for r in results if r["status"] == k) for k in ICON}
+    server = os.getenv("VPN_SERVER", "").replace(".nordvpn.com", "")
+    lines = [f"<b>🐂 {esc(cfg['title'])}</b>  {now:%m/%d %H:%M}",
+             f"🇰🇷 점검 IP {esc(ipinfo['ip'])}" + (f" ({esc(server)})" if server else "") +
+             (f" · {esc(ipinfo['city'])}" if ipinfo.get("city") else ""),
+             f"주소 {len(results)}개 — ✅ {cnt['up']} · ⚠️ {cnt['warn']} · ❌ {cnt['down']} · 🔀 {cnt['redir']}"]
+
+    def where(url):
+        it = t.items[url]
+        return " · ".join(SOURCES[s] for s in SOURCES if s in it["sources"])
+
+    bad = [r for r in results if r["status"] == "down"]
+    warn = [r for r in results if r["status"] == "warn"]
+    redir = [r for r in results if r["status"] == "redir"]
+    if bad:
+        lines += ["", "<b>❌ 접속 이상</b>"]
+        lines += [f"• {esc(short(r['url']))} — {esc(r['note'])}\n   └ {esc(where(r['url']))}" for r in bad]
+    if warn:
+        lines += ["", "<b>⚠️ 접속 제한(대개 살아있음)</b>"]
+        lines += [f"• {esc(short(r['url']))} — {esc(r['note'])}\n   └ {esc(where(r['url']))}" for r in warn]
+    if redir:
+        lines += ["", "<b>🔀 다른 주소로 넘어감(주소 변경 확인)</b>"]
+        lines += [f"• {esc(short(r['url'], 45))} → {esc(r['redirect'])}\n   └ {esc(where(r['url']))}" for r in redir]
+    if not (bad or warn):
+        lines += ["", "✅ 접속 이상 없음"]
+
+    notes = [f"{SOURCES[k]}: {esc(n)}" for k in SOURCES for n in t.notes[k]]
+    if notes:
+        lines += ["", "ℹ️ " + "\n ℹ️ ".join(notes)]
+
+    # 출처별 전체 목록 (펼쳐보기)
+    detail = []
+    for k, name in SOURCES.items():
+        urls = [u for u, it in t.items.items() if k in it["sources"]]
+        ok = sum(1 for u in urls if by_url[u]["status"] in ("up", "redir"))
+        detail.append(f"<b>{esc(name)}</b> {ok}/{len(urls)}")
+        for u in urls:
+            r = by_url[u]
+            detail.append(f"{ICON[r['status']]} {esc(short(u, 50))}")
+    lines += ["", "<blockquote expandable>" + "\n".join(detail) + "</blockquote>"]
+    return "\n".join(lines)
+
+
+def send(text):
+    token, chat = os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")
+    if os.getenv("DRY_RUN") or not token or not chat:
+        log("── 보고 미리보기 (텔레그램 미발송) ──\n" + re.sub(r"<[^>]+>", "", text))
+        return
+    chunks, cur = [], ""
+    for line in text.split("\n"):  # 4096자 제한 — 줄 단위로 나눔
+        if len(cur) + len(line) + 1 > 3500:
+            chunks.append(cur)
+            cur = ""
+        cur += line + "\n"
+    chunks.append(cur)
+    for i, c in enumerate(chunks):
+        if i and c.count("<blockquote") != c.count("</blockquote>"):
+            c = "<blockquote expandable>" + c
+        if c.count("<blockquote") > c.count("</blockquote>"):
+            c += "</blockquote>"
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=20, json={
+            "chat_id": chat, "text": c, "parse_mode": "HTML", "disable_web_page_preview": True})
+        if not r.ok:  # 서식 문제면 글자만이라도 보낸다
+            requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=20, json={
+                "chat_id": chat, "text": re.sub(r"<[^>]+>", "", c), "disable_web_page_preview": True})
+            log("텔레그램 서식 오류로 글자만 보냄:", r.status_code)
+
+
+def main():
+    cfg = load_config()
+    expect = os.getenv("EXPECT_COUNTRY", "KR")
+    ipinfo = exit_ip()
+    log(f"출구 국가: {ipinfo['country'] or '확인불가'}")
+    if expect and ipinfo["country"] != expect:
+        send(f"⚠️ <b>{esc(cfg['title'])}</b> 건너뜀\n한국 IP 연결에 실패해서 이번 회차는 점검하지 않았습니다 "
+             f"(현재 출구 국가: {esc(ipinfo['country'] or '확인불가')}). 다음 회차에 다른 한국 서버로 다시 시도합니다.")
+        return 0
+
+    t = Targets()
+    collect_web(cfg, t)
+    collect_telegram(cfg, t)
+    log("모은 주소:", {SOURCES[k]: v for k, v in t.counts.items()}, "중복 제외", len(t.items))
+
+    with cf.ThreadPoolExecutor(10) as ex:
+        results = list(ex.map(check_one, list(t.items)))
+    browser_recheck(results)
+    cnt = {k: sum(1 for r in results if r["status"] == k) for k in ICON}
+    log("결과:", cnt)
+    send(build_report(cfg, ipinfo, t, results))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

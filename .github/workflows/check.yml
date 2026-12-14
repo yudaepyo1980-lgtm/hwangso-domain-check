@@ -1,0 +1,116 @@
+name: 황소티비 도메인 점검 (한국 IP)
+
+on:
+  schedule:
+    # 하루 4번 (한국시간 09:00 · 13:00 · 18:00 · 22:00). 깃허브 예약 실행은 몇~십여 분 늦을 수 있음
+    - cron: "0 0,4,9,13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 저장소가 60일간 조용하면 깃허브가 예약 실행을 꺼버리므로, 가끔 빈 커밋으로 깨워 둔다
+
+concurrency:
+  group: hwangso-domain-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 프로그램 준비
+        run: |
+          pip install -q -r requirements.txt
+          python -m playwright install --with-deps chromium >/dev/null
+
+      - name: OpenVPN 설치
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/*google* /etc/apt/sources.list.d/microsoft-prod.list 2>/dev/null || true
+          for i in 1 2 3; do sudo apt-get update -qq && break; sleep 5; done
+          sudo apt-get install -y -qq openvpn openvpn-systemd-resolved >/dev/null || true
+          command -v openvpn >/dev/null || { echo "::error::openvpn 설치 실패"; exit 1; }
+
+      - name: NordVPN 한국 서버 연결 (매 회차 다른 서버)
+        env:
+          NORDVPN_USER: ${{ secrets.NORDVPN_USER }}
+          NORDVPN_PASS: ${{ secrets.NORDVPN_PASS }}
+        run: |
+          set +e
+          if [ -z "$NORDVPN_USER" ] || [ -z "$NORDVPN_PASS" ]; then
+            echo "::warning::NordVPN 자격증명(NORDVPN_USER/NORDVPN_PASS)이 없습니다"; exit 0
+          fi
+          umask 077
+          printf '%s\n%s\n' "$NORDVPN_USER" "$NORDVPN_PASS" > /tmp/nordauth.txt
+
+          # NordVPN API로 한국(country_id 114) 서버 전체 목록을 받아, 회차 번호로 시작 위치를 돌린다.
+          # → 같은 서버(같은 IP)에 고정되지 않고 매번 다른 한국 IP로 점검한다.
+          LIST=$(curl -fsS --max-time 20 \
+            'https://api.nordvpn.com/v1/servers?filters%5Bcountry_id%5D=114&filters%5Bservers_technologies%5D%5Bidentifier%5D=openvpn_udp&limit=300' \
+            | jq -r '.[] | select(.status=="online") | .hostname' | sort -V)
+          N=$(echo "$LIST" | grep -c .)
+          if [ "$N" -eq 0 ]; then echo "::warning::NordVPN 한국 서버 목록을 못 받음"; exit 0; fi
+          START=$(( (GITHUB_RUN_NUMBER * 7) % N ))
+          HOSTS=$( (echo "$LIST" | tail -n +$((START+1)); echo "$LIST" | head -n $START) | head -n 8)
+          echo "한국 서버 $N개 중 이번 회차 후보: $(echo $HOSTS)"
+
+          stop_vpn() {
+            sudo pkill -f openvpn >/dev/null 2>&1
+            for _ in $(seq 1 15); do ip link show tun0 >/dev/null 2>&1 || return 0; sleep 1; done
+          }
+          UPDOWN=""
+          [ -x /etc/openvpn/update-systemd-resolved ] && UPDOWN="--script-security 2 --up /etc/openvpn/update-systemd-resolved --down /etc/openvpn/update-systemd-resolved --up-restart --dhcp-option DOMAIN-ROUTE ."
+
+          for H in $HOSTS; do
+            echo "── 시도: $H"
+            curl -fsS --max-time 30 -o /tmp/kr.ovpn "https://downloads.nordcdn.com/configs/files/ovpn_udp/servers/${H}.udp.ovpn" || continue
+            grep -q '^remote ' /tmp/kr.ovpn || continue
+            sudo rm -f /tmp/openvpn.log
+            sudo openvpn --config /tmp/kr.ovpn --auth-user-pass /tmp/nordauth.txt \
+              --data-ciphers AES-256-GCM:AES-256-CBC --data-ciphers-fallback AES-256-CBC \
+              --connect-retry-max 2 --connect-timeout 10 $UPDOWN --daemon --log /tmp/openvpn.log
+            OK=0
+            for _ in $(seq 1 20); do
+              sleep 1.5
+              sudo grep -q 'Initialization Sequence Completed' /tmp/openvpn.log 2>/dev/null && { OK=1; break; }
+              sudo grep -qE 'AUTH_FAILED|auth-failure|Exiting due to fatal error' /tmp/openvpn.log 2>/dev/null && break
+              pgrep -f openvpn >/dev/null || break
+            done
+            if [ "$OK" = 1 ] && [ "$(curl -fsS --max-time 10 https://ipinfo.io/country | tr -d '[:space:]')" = "KR" ]; then
+              echo "✅ 한국 서버 연결: $H"
+              echo "VPN_SERVER=$H" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sudo grep -q 'AUTH_FAILED' /tmp/openvpn.log 2>/dev/null && echo "::warning::NordVPN 자격증명 거부(AUTH_FAILED)"
+            echo "→ 실패, 다음 서버로"; stop_vpn
+          done
+          echo "::warning::한국 서버에 연결하지 못함 — 점검은 건너뛰고 채널에 경고만 보냄"
+          exit 0
+
+      - name: 도메인 점검
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EXPECT_COUNTRY: KR
+        run: python check.py
+
+      - name: 뒷정리
+        if: always()
+        run: |
+          sudo pkill -f openvpn || true
+          rm -f /tmp/nordauth.txt /tmp/kr.ovpn || true
+
+      - name: 예약 실행 유지 (45일마다 빈 커밋)
+        if: github.event_name == 'schedule'
+        run: |
+          LAST=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - LAST )) -gt $(( 45 * 86400 )) ]; then
+            git -c user.name=bot -c user.email=bot@users.noreply.github.com commit --allow-empty -qm "예약 실행 유지"
+            git push -q || true
+          fi
