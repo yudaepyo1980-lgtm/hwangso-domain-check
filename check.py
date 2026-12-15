@@ -391,6 +391,13 @@ def dom(url):
     return bare_host(host_of(url))
 
 
+def post_no(p):
+    try:
+        return int(str(p).rsplit("/", 1)[-1])
+    except ValueError:
+        return 0
+
+
 def show(url):
     """보여주기용 주소: https://, www., 뒤의 ?code=ndtv 같은 꼬리 없이 도메인(+경로)만"""
     s = re.sub(r"^https?://(www\.)?", "", url.strip(), flags=re.I)
@@ -430,6 +437,7 @@ def build_summary(cfg, ipinfo, t, results):
             c["ads"][show(url)] = by_url[url]
         if "telegram" in it["sources"]:
             c["channel"][show(url)] = by_url[url]
+            c.setdefault("_post", {})[show(url)] = max(post_no(p) for p in it["posts"]) if it["posts"] else 0
     # 이름을 못 찾은 항목(이름이 도메인)은 같은 도메인을 쓰는 업체로 합친다
     for name in [n for n in companies if "." in n]:
         for other, c in companies.items():
@@ -438,9 +446,16 @@ def build_summary(cfg, ipinfo, t, results):
                     for u in list(c["ref"]) + list(c["site"]) + list(c["land"]) + list(c["ads"]) + list(c["channel"])):
                 for k in ("ref", "site", "land", "ads", "channel"):
                     c[k].update(companies[name][k])
+                c.setdefault("_post", {}).update(companies[name].get("_post", {}))
                 companies[name] = None
                 break
     companies = {k: v for k, v in companies.items() if v}
+    # 채널은 업체별 가장 최근 글의 주소만 본다(예전 글에 남은 옛 주소는 이미 바뀐 것으로 봄)
+    for c in companies.values():
+        posts = c.pop("_post", {})
+        if posts:
+            last = max(posts.values())
+            c["channel"] = {u: r for u, r in c["channel"].items() if posts.get(u, 0) == last}
 
     def doms(urls):
         return {bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) for u in urls}
@@ -542,6 +557,8 @@ def build_caption(S):
                     f"<code>{esc(p['dom'])}</code> → <code>{esc(show(p['final']))}</code>")
 
     detail = []
+    if not S["mismatch"]:
+        body.append(f"{e('target')} 시트 · 스폰서 화면 · 애즈랜딩 · 채널 업체 주소 모두 일치")
     if S["mismatch"]:
         comps = dict(S["companies"])
         rows = []
