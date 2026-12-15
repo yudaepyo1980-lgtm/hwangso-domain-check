@@ -610,8 +610,19 @@ def remember(chat, mid, text):
 
 
 def tg(token, method, data, files=None):
-    r = requests.post(f"https://api.telegram.org/bot{token}/{method}", timeout=60, data=data, files=files)
-    return r
+    """VPN 위에서 가끔 연결이 끊겨서 몇 번 다시 시도"""
+    for i in range(4):
+        try:
+            for f in (files or {}).values():
+                fh = f[1] if isinstance(f, tuple) else f
+                if hasattr(fh, "seek"):
+                    fh.seek(0)
+            return requests.post(f"https://api.telegram.org/bot{token}/{method}", timeout=60, data=data, files=files)
+        except requests.exceptions.RequestException as ex:
+            if i == 3:
+                raise
+            print(f"텔레그램 전송 재시도 {i + 1}: {type(ex).__name__}")
+            time.sleep(5 * (i + 1))
 
 
 def send_text(token, chat, text):
