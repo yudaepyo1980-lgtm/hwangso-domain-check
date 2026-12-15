@@ -2,7 +2,7 @@
   "title": "황소티비 도메인 점검",
   "main_url": "https://bulltv24.com/",
   "partners_url": "https://bulltv24.com/partners/",
-  "landing_urls": ["https://cay778.com/"],
+  "landing_urls": [],
   "telegram_channels": ["bulltv2027"],
   "telegram_lookback_hours": 24,
   "telegram_max_pages": 8,

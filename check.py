@@ -414,7 +414,9 @@ def build_report(cfg, ipinfo, t, results):
     detail = []
     for k, name in SOURCES.items():
         urls = [u for u, it in t.items.items() if k in it["sources"]]
-        ok = sum(1 for u in urls if by_url[u]["status"] in ("up", "redir"))
+        if not urls:
+            continue
+        ok =sum(1 for u in urls if by_url[u]["status"] in ("up", "redir"))
         detail.append(f"<b>{esc(name)}</b> {ok}/{len(urls)}")
         for u in urls:
             r = by_url[u]
