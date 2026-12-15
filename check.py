@@ -399,10 +399,8 @@ def post_no(p):
 
 
 def show(url):
-    """보여주기용 주소: https://, www., 뒤의 ?code=ndtv 같은 꼬리 없이 도메인(+경로)만"""
-    s = re.sub(r"^https?://(www\.)?", "", url.strip(), flags=re.I)
-    s = re.split(r"[?#]", s)[0]
-    return s.rstrip("/")
+    """보여주기용 주소: https://www. 와 레퍼럴 코드까지 원래 주소 그대로"""
+    return url.strip()
 
 
 def next_run(now):
@@ -487,7 +485,7 @@ def build_summary(cfg, ipinfo, t, results):
         "title": cfg["title"], "now": now, "next": next_run(now),
         "ip": ipinfo.get("ip", ""), "city": ipinfo.get("city", ""), "server": server,
         "cnt": cnt, "total": len(results),
-        "main": by_url.get(cfg["main_url"]), "main_dom": dom(cfg["main_url"]),
+        "main": by_url.get(cfg["main_url"]), "main_dom": cfg["main_url"],
         "popups": t.popups,
         "companies": sorted(companies.items(), key=order),
         "mismatch": mismatch, "problems": problems,
