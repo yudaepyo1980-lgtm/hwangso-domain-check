@@ -37,5 +37,8 @@
     "레고": "https://lego9253.com/?code=ndtv",
     "호빵맨": "https://hmmh-77.com/?code=ndtv",
     "도라에몽": "https://do-6363.com/?code=ndtv"
-  }
+  },
+  "ignore_companies": [
+    "투게더"
+  ]
 }

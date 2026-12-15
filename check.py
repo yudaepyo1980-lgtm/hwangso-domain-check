@@ -106,13 +106,16 @@ def company_from(text):
 class Targets:
     """점검할 주소 → 어디서 발견했는지(출처), 어느 업체인지"""
 
-    def __init__(self):
+    def __init__(self, ignore=()):
+        self.ignore = set(ignore)  # 보고에서 뺄 업체 (config.json ignore_companies)
         self.items = {}  # url -> {"sources": set, "company": str, "posts": set}
         self.notes = {k: [] for k in SOURCES}  # 출처별 안내 문구
         self.popups = []  # 켜진 팝업 [(제목, 주소)]
 
     def add(self, url, source, company="", post=""):
         url = url.strip()
+        if company in self.ignore:
+            return
         it = self.items.setdefault(url, {"sources": set(), "company": "", "posts": set()})
         it["sources"].add(source)
         if company and not it["company"]:
@@ -620,7 +623,7 @@ def main():
                     f"(현재 출구 국가: {esc(ipinfo['country'] or '확인불가')}).\n다음 회차에 다른 한국 서버로 다시 시도합니다.")
         return 0
 
-    t = Targets()
+    t = Targets(cfg.get("ignore_companies", []))
     for name, url in cfg.get("official", {}).items():  # 시트 기준 주소도 같이 점검
         t.add(url, "sheet", name)
     collect_web(cfg, t)
