@@ -39,8 +39,8 @@
     "투게더"
   ],
   "landings": {
-    "landing": "https://golfninjado.online/",
-    "ads": "https://cay778.com/"
+    "landing": "https://cay778.com/",
+    "ads": "https://golfninjado.online/"
   },
-  "landings_note": "애즈랜딩 = cay778.com (워드프레스, 엘리멘터 글 1634 — cay778.com/happndrwe9283/ 와 같은 화면). 별도 워드프레스 랜딩이 생기면 \"landing\": 주소 추가"
+  "landings_note": "cay778.com = 워드프레스 애즈광고 랜딩(happndrwe9283 와 같은 화면), golfninjado.online = 애즈광고 랜딩(2026-12-15 기준 DNS 미연결)"
 }
