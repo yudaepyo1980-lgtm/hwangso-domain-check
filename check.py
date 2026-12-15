@@ -463,8 +463,13 @@ def build_summary(cfg, ipinfo, t, results):
         r, si, la, ad, ch = (doms(c[k]) for k in ("ref", "site", "land", "ads", "channel"))
         if r:
             wrong = [w for w, d in (("스폰서", si), ("워드프레스", la), ("애즈랜딩", ad), ("채널", ch)) if d and d != r]
+            refq = {re.split(r"[?#]", u, 1)[1] for u in c["ref"] if "?" in u}
+            noref = [w for w, k in (("스폰서", "site"), ("워드프레스", "land"), ("애즈랜딩", "ads"), ("채널", "channel"))
+                     if refq and any(not any(q in u for q in refq) for u in c[k])]
             if wrong:
                 mismatch.append((name, "sheet_diff", "/".join(wrong) + " 주소가 시트와 다름"))
+            elif noref:
+                mismatch.append((name, "no_ref", "/".join(noref) + " 주소에 레퍼럴 코드 빠짐"))
             elif not (si or la or ad or ch):
                 mismatch.append((name, "not_posted", "스폰서 화면·랜딩·채널 어디에도 없음"))
         elif si or la or ad or ch:
@@ -514,7 +519,7 @@ PE = {
     "star": ("5395462686035168121", "⭐"),
 }
 SICON = {"up": "ok", "warn": "warn", "down": "down", "redir": "redir"}
-TAGNAME = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
+TAGNAME = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시", "no_ref": "레퍼럴 빠짐"}
 
 
 def e(key):

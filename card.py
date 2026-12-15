@@ -1,3 +1,4 @@
+import re
 """점검 결과 이미지 카드 (1080px 폭, 황소TV 다크·레드 톤)"""
 import os
 
@@ -160,7 +161,7 @@ def render(S, out_path):
     d.text((W - P, y + 26), f"{len(comps)}곳", font=font(24), fill=SUB, anchor="rm")
     y += 70
     c1, c2 = P + 24, P + 214  # 업체 이름 / 주소들
-    tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
+    tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시", "no_ref": "레퍼럴 빠짐"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
     d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
     d.text((c2, y + 25), "주소 (" + " · ".join({"시트": "시트 기준", "스폰서": "스폰서 화면", "WP랜딩": "워드프레스 랜딩", "애즈": "애즈랜딩", "채널": "텔레그램 채널"}[l] for l, _ in ROWS) + ")", font=font(21, True), fill=MUTED, anchor="lm")
@@ -173,7 +174,9 @@ def render(S, out_path):
             pill(d, c1, y + 64, tagname[mism[name]], font(17, True), COLOR["warn"],
                  mix(COLOR["warn"], 0.18), pad_x=9, h=28)
         ry = y + 22 + LH / 2
-        ref = {x.split("/")[0] for x in c["ref"]}
+        hostof = lambda x: re.sub(r"^https?://(www\.)?", "", x, flags=re.I).split("/")[0].split("?")[0].lower()
+        ref = {hostof(x) for x in c["ref"]}
+        refq = {x.split("?", 1)[1] for x in c["ref"] if "?" in x}
         for label, dct in [(lab, c[key]) for lab, key in ROWS]:
             pill(d, c2, ry - 14, label, font(17, True), SUB, mix(TEXT, 0.08), pad_x=9, h=28)
             ux = c2 + 96
@@ -184,12 +187,16 @@ def render(S, out_path):
             for u, r in sorted(dct.items()):
                 dot(d, ux + 7, ry, r["status"])
                 text = u if r["status"] != "redir" else f"{u} → {r['redirect']}"
-                off = label != "시트" and ref and u.split("/")[0] not in ref  # 시트와 다른 주소
+                off = ""
+                if label != "시트" and ref and hostof(u) not in ref:
+                    off = "시트와 다름"
+                elif label != "시트" and refq and not any(q in u for q in refq):
+                    off = "레퍼럴 빠짐"
                 col = COLOR[r["status"]] if r["status"] != "up" else (COLOR["warn"] if off else TEXT)
                 tx = d.text((ux + 24, ry), fit(d, text, uf, W - P - 20 - ux - 24 - (90 if off else 0)), font=uf, fill=col, anchor="lm")
                 if off:
                     ex = ux + 24 + tw(d, fit(d, text, uf, W - P - 20 - ux - 24 - 90), uf) + 12
-                    pill(d, ex, ry - 13, "시트와 다름", font(15, True), COLOR["warn"], mix(COLOR["warn"], 0.18), pad_x=8, h=26)
+                    pill(d, ex, ry - 13, off, font(15, True), COLOR["warn"], mix(COLOR["warn"], 0.18), pad_x=8, h=26)
                 ry += LH
         y += h
     y += 30
