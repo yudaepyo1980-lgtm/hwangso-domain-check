@@ -81,7 +81,7 @@ def render(S, out_path):
         n = sum(max(len(c[k]), 1) for _, k in ROWS)
         row_h.append(max(22 + n * LH + 12, 112 if name in mism else 0))
     popup_lines = max(1, len(S["popups"]))
-    H = (200 + 66 + 150 + 30 + (96 + popup_lines * 34) + 30
+    H = (200 + 66 + 150 + 30 + (96 + popup_lines * 34) + 30 + ((60 + len(S.get("landings", [])) * 50 + 30) if S.get("landings") else 0)
          + 70 + 50 + sum(row_h) + 30 + (len(S["notes"]) * 34) + 90)
 
     im = Image.new("RGB", (W, H), BG)
@@ -155,6 +155,21 @@ def render(S, out_path):
     else:
         d.text((P + 50, py), "팝업 · 지금 켜진 팝업 없음", font=font(22), fill=MUTED, anchor="lm")
     y += box_h + 30
+
+    # ── 랜딩페이지 자체 접속
+    if S.get("landings"):
+        lh = 60 + len(S["landings"]) * 50
+        d.rounded_rectangle((P, y, W - P, y + lh), radius=18, fill=PANEL)
+        d.text((P + 24, y + 22), "랜딩페이지", font=font(22, True), fill=SUB)
+        ly = y + 76
+        for label, url, r in S["landings"]:
+            st = r["status"] if r else "down"
+            dot(d, P + 32, ly, st)
+            lx = P + 50 + pill(d, P + 50, ly - 14, label, font(17, True), SUB, mix(TEXT, 0.08), pad_x=9, h=28) + 12
+            d.text((lx, ly), fit(d, url, font(26, True), W - P - 200 - lx), font=font(26, True), fill=TEXT, anchor="lm")
+            d.text((W - P - 24, ly), (r or {}).get("note", "확인 불가"), font=font(24), fill=COLOR[st], anchor="rm")
+            ly += 50
+        y += lh + 30
 
     # ── 제휴업체 표
     d.text((P, y + 10), "제휴업체 주소", font=font(30, True), fill=TEXT)

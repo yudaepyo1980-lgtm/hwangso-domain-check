@@ -492,6 +492,7 @@ def build_summary(cfg, ipinfo, t, results):
         "cnt": cnt, "total": len(results),
         "main": by_url.get(cfg["main_url"]), "main_dom": cfg["main_url"],
         "popups": t.popups,
+        "landings": [(SOURCES[k], u, by_url.get(u)) for k, u in cfg.get("landings", {}).items()],
         "companies": sorted(companies.items(), key=order),
         "mismatch": mismatch, "problems": problems,
         "notes": [n for k in SOURCES for n in t.notes[k]],
@@ -545,6 +546,9 @@ def build_caption(S):
             "",
             f"{e('chart')} <b>주소 {S['total']}개</b>   {e('ok')} {c['up']}   {e('warn')} {c['warn']}   "
             f"{e('down')} {c['down']}   {e('redir')} {c['redir']}"]
+    for label, url, r in S.get("landings", []):
+        st = r["status"] if r else "down"
+        head.append(f"{e(SICON.get(st, 'down') if st != 'up' else 'ok')} {esc(label)} <code>{esc(url)}</code> {esc((r or {}).get('note', '확인 불가'))}")
 
     body = []
     bad = [p for p in S["problems"] if p["status"] in ("down", "warn")]
