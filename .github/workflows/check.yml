@@ -25,10 +25,16 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      - name: 브라우저 저장본 불러오기
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+
       - name: 프로그램 준비
         run: |
           pip install -q -r requirements.txt
-          python -m playwright install --with-deps chromium >/dev/null
+          python -m playwright install --with-deps chromium >/dev/null   # 저장본이 있으면 브라우저 내려받기는 건너뜀
           sudo apt-get install -y -qq fonts-noto-cjk >/dev/null || true   # 이미지 카드용 한글 글꼴
 
       - name: OpenVPN 설치
