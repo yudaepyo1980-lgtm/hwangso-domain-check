@@ -29,6 +29,7 @@ jobs:
         run: |
           pip install -q -r requirements.txt
           python -m playwright install --with-deps chromium >/dev/null
+          sudo apt-get install -y -qq fonts-noto-cjk >/dev/null || true   # 이미지 카드용 한글 글꼴
 
       - name: OpenVPN 설치
         run: |
