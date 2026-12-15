@@ -74,7 +74,7 @@ def render(S, out_path):
     comps = S["companies"]
     mism = {n: kind for n, kind, _ in S["mismatch"]}
     LH = 40  # 주소 한 줄 높이
-    ROWS = [(lab, key) for lab, key in (("시트", "ref"), ("스폰서", "site"), ("WP랜딩", "land"), ("애즈", "ads"), ("채널", "channel"))
+    ROWS = [(lab, key) for lab, key in (("시트", "ref"), ("스폰서", "site"), ("배너", "banner"), ("WP랜딩", "land"), ("애즈", "ads"), ("채널", "channel"))
             if key in ("ref", "site", "channel") or any(c[key] for _, c in comps)]
     row_h = []
     for name, c in comps:
@@ -179,7 +179,7 @@ def render(S, out_path):
     tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시", "no_ref": "레퍼럴 빠짐"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
     d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
-    d.text((c2, y + 25), "주소 (" + " · ".join({"시트": "시트 기준", "스폰서": "스폰서 화면", "WP랜딩": "워드프레스 랜딩", "애즈": "애즈랜딩", "채널": "텔레그램 채널"}[l] for l, _ in ROWS) + ")", font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c2, y + 25), "주소 (" + " · ".join({"시트": "시트 기준", "스폰서": "스폰서 화면", "배너": "메인 배너", "WP랜딩": "워드프레스 랜딩", "애즈": "애즈랜딩", "채널": "텔레그램 채널"}[l] for l, _ in ROWS) + ")", font=font(21, True), fill=MUTED, anchor="lm")
     y += 50
     uf = font(23)
     for (name, c), h in zip(comps, row_h):

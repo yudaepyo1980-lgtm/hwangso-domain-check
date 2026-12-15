@@ -45,6 +45,7 @@ SOURCES = {
     "landing": "워드프레스 랜딩",
     "ads": "애즈랜딩",
     "main": "메인화면·팝업",
+    "banner": "메인 배너",
     "partners": "스폰서 제휴사",
     "telegram": "텔레그램 채널",
 }
@@ -199,8 +200,18 @@ def collect_web(cfg, t):
                     "els => els.filter(e => e.offsetParent).map(e => e.href)"):
                 if not excluded(href, cfg):
                     t.add(href, "main", "팝업")
+            # 메인 화면에 노출되는 업체 배너(이미지 링크) — 업체 이름은 그림 설명(alt)에서
+            n0 = t.count("banner")
+            for href, alt in page.eval_on_selector_all(
+                    "a[href]",
+                    "els => els.filter(e => e.querySelector('img')).map(e => [e.href, (e.querySelector('img').alt || e.getAttribute('aria-label') || e.innerText || '').trim()])"):
+                if href.startswith("http") and not same_site(host_of(href), host_of(main)) \
+                        and not excluded(href, cfg) and host_of(href) not in ("t.me", "telegram.me"):
+                    t.add(href, "banner", company_from(alt))
+            if t.count("banner") == n0:
+                t.notes["banner"].append("메인 화면에서 업체 배너를 못 찾음(화면 구조 변경?)")
         else:
-            t.notes["main"].append("메인 화면을 못 불러와 팝업 주소를 못 모음")
+            t.notes["main"].append("메인 화면을 못 불러와 팝업·배너 주소를 못 모음")
 
         # 3) 스폰서 제휴사 (목록 화면 + 각 업체 상세 화면)
         purl = cfg["partners_url"]
@@ -424,11 +435,13 @@ def build_summary(cfg, ipinfo, t, results):
         if url in cfg.get("landings", {}).values() and it["sources"] <= {"landing", "ads"}:
             continue
         name = it["company"] or dom(url)
-        c = companies.setdefault(name, {"ref": {}, "site": {}, "land": {}, "ads": {}, "channel": {}})
+        c = companies.setdefault(name, {"ref": {}, "site": {}, "banner": {}, "land": {}, "ads": {}, "channel": {}})
         if "sheet" in it["sources"]:
             c["ref"][show(url)] = by_url[url]
         if it["sources"] & {"partners", "main"}:
             c["site"][show(url)] = by_url[url]
+        if "banner" in it["sources"]:
+            c["banner"][show(url)] = by_url[url]
         if "landing" in it["sources"]:
             c["land"][show(url)] = by_url[url]
         if "ads" in it["sources"]:
@@ -441,8 +454,8 @@ def build_summary(cfg, ipinfo, t, results):
         for other, c in companies.items():
             if other != name and "." not in other and any(
                     bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) == name
-                    for u in list(c["ref"]) + list(c["site"]) + list(c["land"]) + list(c["ads"]) + list(c["channel"])):
-                for k in ("ref", "site", "land", "ads", "channel"):
+                    for u in list(c["ref"]) + list(c["site"]) + list(c["banner"]) + list(c["land"]) + list(c["ads"]) + list(c["channel"])):
+                for k in ("ref", "site", "banner", "land", "ads", "channel"):
                     c[k].update(companies[name][k])
                 c.setdefault("_post", {}).update(companies[name].get("_post", {}))
                 companies[name] = None
@@ -460,19 +473,19 @@ def build_summary(cfg, ipinfo, t, results):
 
     mismatch = []  # (업체, 종류, 설명) 종류: sheet_diff / no_sheet / not_posted
     for name, c in companies.items():
-        r, si, la, ad, ch = (doms(c[k]) for k in ("ref", "site", "land", "ads", "channel"))
+        r, si, bn, la, ad, ch = (doms(c[k]) for k in ("ref", "site", "banner", "land", "ads", "channel"))
         if r:
-            wrong = [w for w, d in (("스폰서", si), ("워드프레스", la), ("애즈랜딩", ad), ("채널", ch)) if d and d != r]
+            wrong = [w for w, d in (("스폰서", si), ("메인 배너", bn), ("워드프레스", la), ("애즈랜딩", ad), ("채널", ch)) if d and d != r]
             refq = {re.split(r"[?#]", u, 1)[1] for u in c["ref"] if "?" in u}
-            noref = [w for w, k in (("스폰서", "site"), ("워드프레스", "land"), ("애즈랜딩", "ads"), ("채널", "channel"))
+            noref = [w for w, k in (("스폰서", "site"), ("메인 배너", "banner"), ("워드프레스", "land"), ("애즈랜딩", "ads"), ("채널", "channel"))
                      if refq and any(not any(q in u for q in refq) for u in c[k])]
             if wrong:
                 mismatch.append((name, "sheet_diff", "/".join(wrong) + " 주소가 시트와 다름"))
             elif noref:
                 mismatch.append((name, "no_ref", "/".join(noref) + " 주소에 레퍼럴 코드 빠짐"))
-            elif not (si or la or ad or ch):
+            elif not (si or bn or la or ad or ch):
                 mismatch.append((name, "not_posted", "스폰서 화면·랜딩·채널 어디에도 없음"))
-        elif si or la or ad or ch:
+        elif si or bn or la or ad or ch:
             mismatch.append((name, "no_sheet", "시트에 없는 업체"))
 
     order = lambda kv: (0 if kv[1]["ref"] else 1, 0 if kv[1]["site"] else 1, kv[0])
@@ -572,7 +585,7 @@ def build_caption(S):
         if r and r["status"] == "up":
             ok.append(f"• {esc(label)} <code>{esc(url)}</code>")
     comps = S["companies"]
-    good = [n for n, cc in comps if all(r["status"] == "up" for k in ("ref", "site", "land", "ads", "channel") for r in cc[k].values())]
+    good = [n for n, cc in comps if all(r["status"] == "up" for k in ("ref", "site", "banner", "land", "ads", "channel") for r in cc[k].values())]
     if comps:
         if len(good) == len(comps):
             ok.append(f"• 제휴업체 {len(comps)}곳 주소 전부 ({', '.join(esc(n) for n in good)})")
@@ -583,7 +596,7 @@ def build_caption(S):
 
     detail = []
     if not S["mismatch"]:
-        body += ["", f"{e('target')} <b>주소 비교</b> — 시트 · 스폰서 화면 · 랜딩 · 채널 모두 같음"]
+        body += ["", f"{e('target')} <b>주소 비교</b> — 시트 · 스폰서 화면 · 메인 배너 · 랜딩 · 채널 모두 같음"]
     if S["mismatch"]:
         comps = dict(S["companies"])
         rows = []
@@ -594,6 +607,8 @@ def build_caption(S):
                 rows.append("시트    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["ref"])))
             if cc["site"]:
                 rows.append("스폰서  " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["site"])))
+            if cc["banner"]:
+                rows.append("메인배너 " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["banner"])))
             if cc["land"]:
                 rows.append("워드프레스 " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["land"])))
             if cc["ads"]:
