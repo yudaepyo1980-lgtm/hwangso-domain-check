@@ -624,7 +624,7 @@ def main():
     ipinfo = exit_ip()
     log(f"출구 국가: {ipinfo['country'] or '확인불가'}")
     if expect and ipinfo["country"] != expect:
-        send_report(f"{e('warn')} <b>{esc(cfg['title'])} · 이번 회차 건너뜀</b>\n한국 IP 연결에 실패해서 점검하지 않았습니다 "
+        send_report(f"⚠️ <b>{esc(cfg['title'])} · 이번 회차 건너뜀</b>\n한국 IP 연결에 실패해서 점검하지 않았습니다 "
                     f"(현재 출구 국가: {esc(ipinfo['country'] or '확인불가')}).\n다음 회차에 다른 한국 서버로 다시 시도합니다.")
         return 0
 

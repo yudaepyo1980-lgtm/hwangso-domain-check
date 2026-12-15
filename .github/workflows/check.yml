@@ -58,7 +58,9 @@ jobs:
           N=$(echo "$LIST" | grep -c .)
           if [ "$N" -eq 0 ]; then echo "::warning::NordVPN 한국 서버 목록을 못 받음"; exit 0; fi
           START=$(( (GITHUB_RUN_NUMBER * 7) % N ))
-          HOSTS=$( (echo "$LIST" | tail -n +$((START+1)); echo "$LIST" | head -n $START) | head -n 8)
+          # 후보 16개를 목록 전체에 흩어서 고른다(번호가 붙은 서버 묶음 하나가 통째로 거부해도 다른 묶음으로 넘어가게)
+          STRIDE=$(( N / 16 )); [ "$STRIDE" -lt 1 ] && STRIDE=1
+          HOSTS=$(echo "$LIST" | awk -v s=$START -v st=$STRIDE -v n=$N '{h[NR-1]=$0} END{for(k=0;k<16&&k<n;k++) print h[(s+k*st)%n]}' | awk '!seen[$0]++')
           echo "한국 서버 $N개 중 이번 회차 후보: $(echo $HOSTS)"
 
           stop_vpn() {
@@ -89,7 +91,7 @@ jobs:
               exit 0
             fi
             sudo grep -q 'AUTH_FAILED' /tmp/openvpn.log 2>/dev/null && echo "::warning::NordVPN 자격증명 거부(AUTH_FAILED)"
-            echo "→ 실패, 다음 서버로"; stop_vpn
+            echo "→ 실패, 다음 서버로"; stop_vpn; sleep 2
           done
           echo "::warning::한국 서버에 연결하지 못함 — 점검은 건너뛰고 채널에 경고만 보냄"
           exit 0
