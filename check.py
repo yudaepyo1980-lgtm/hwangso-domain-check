@@ -42,7 +42,7 @@ HEADERS = {
 TIMEOUT = 15
 SOURCES = {
     "sheet": "제휴사정보 시트",
-    "landing": "워드프레스 애즈랜딩",
+    "landing": "워드프레스 랜딩",
     "main": "메인화면·팝업",
     "partners": "스폰서 제휴사",
     "telegram": "텔레그램 채널",

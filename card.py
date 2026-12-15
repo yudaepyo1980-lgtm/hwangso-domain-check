@@ -161,7 +161,7 @@ def render(S, out_path):
     tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
     d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
-    d.text((c2, y + 25), "주소 (제휴사정보 시트 기준 · 스폰서 화면 · 애즈랜딩 · 텔레그램 채널)", font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c2, y + 25), "주소 (제휴사정보 시트 기준 · 스폰서 화면 · 워드프레스 랜딩 · 텔레그램 채널)", font=font(21, True), fill=MUTED, anchor="lm")
     y += 50
     uf = font(23)
     for (name, c), h in zip(comps, row_h):
