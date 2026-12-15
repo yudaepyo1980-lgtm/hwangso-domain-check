@@ -2,9 +2,6 @@
   "title": "황소티비 도메인 점검",
   "main_url": "https://bulltv24.com/",
   "partners_url": "https://bulltv24.com/partners/",
-  "landing_urls": [
-    "https://cay778.com/happndrwe9283/"
-  ],
   "telegram_channels": [
     "bulltv2027"
   ],
@@ -40,5 +37,9 @@
   },
   "ignore_companies": [
     "투게더"
-  ]
+  ],
+  "landings": {
+    "ads": "https://cay778.com/"
+  },
+  "landings_note": "애즈랜딩 = cay778.com (워드프레스, 엘리멘터 글 1634 — cay778.com/happndrwe9283/ 와 같은 화면). 별도 워드프레스 랜딩이 생기면 \"landing\": 주소 추가"
 }
