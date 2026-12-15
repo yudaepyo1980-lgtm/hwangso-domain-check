@@ -492,7 +492,6 @@ PE = {
 }
 SICON = {"up": "ok", "warn": "warn", "down": "down", "redir": "redir"}
 TAGNAME = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
-MAIN_URL = "https://bulltv24.com/"
 
 
 def e(key):
@@ -557,11 +556,19 @@ def build_caption(S):
     return caption, "\n".join(detail).strip()
 
 
-def buttons():
-    return {"inline_keyboard": [[
-        {"text": "황소TV 메인", "url": MAIN_URL, "icon_custom_emoji_id": PE["bull"][0]},
-        {"text": "스폰서 제휴사", "url": MAIN_URL + "partners/", "icon_custom_emoji_id": PE["star"][0]},
-    ]]}
+POST_FILE = os.path.join(HERE, "premium_post.json")
+
+
+def remember(chat, mid, text):
+    """채널에서는 봇 글의 프리미엄 이모지가 빠진다 → 황소 프리미엄 편집기(주인 계정)가 이 파일을 읽어 글을 고쳐 입힌다"""
+    try:
+        posts = json.load(open(POST_FILE, encoding="utf-8"))
+    except Exception:
+        posts = []
+    now = time.time()
+    posts = [p for p in posts if now - p.get("t", 0) < 86400][-20:]
+    posts.append({"chat": int(chat), "id": int(mid), "text": text, "t": int(now)})
+    json.dump(posts, open(POST_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 def tg(token, method, data, files=None):
@@ -569,16 +576,14 @@ def tg(token, method, data, files=None):
     return r
 
 
-def send_text(token, chat, text, markup=None):
+def send_text(token, chat, text):
     base = {"chat_id": chat, "parse_mode": "HTML", "disable_web_page_preview": "true"}
-    if markup:
-        base["reply_markup"] = json.dumps(markup)
-    for t in (text, plain_emoji(text)):  # 커스텀 이모지가 거부되면 기본 이모지로
-        r = tg(token, "sendMessage", {**base, "text": t})
-        if r.ok:
-            return
-        log("글 발송 실패:", r.status_code, r.text[:200])
-    tg(token, "sendMessage", {"chat_id": chat, "text": re.sub(r"<[^>]+>", "", plain_emoji(text))})
+    r = tg(token, "sendMessage", {**base, "text": plain_emoji(text)})
+    if r.ok:
+        remember(chat, r.json()["result"]["message_id"], text)
+        return
+    log("글 발송 실패:", r.status_code, r.text[:200])
+    tg(token, "sendMessage", {"chat_id": chat, "text": html.unescape(re.sub(r"<[^>]+>", "", plain_emoji(text)))})
 
 
 def send_report(caption, extra="", png=None):
@@ -587,17 +592,16 @@ def send_report(caption, extra="", png=None):
         log("── 보고 미리보기 (텔레그램 미발송) ──\n" + html.unescape(re.sub(r"<[^>]+>", "", caption + "\n" + extra)))
         return
     if png:
-        for cap, markup in ((caption, buttons()), (plain_emoji(caption), buttons()), (plain_emoji(caption), None)):
-            with open(png, "rb") as f:
-                r = tg(token, "sendPhoto", {"chat_id": chat, "caption": cap, "parse_mode": "HTML",
-                                            **({"reply_markup": json.dumps(markup)} if markup else {})},
-                       files={"photo": ("card.png", f, "image/png")})
-            if r.ok:
-                if extra:
-                    send_text(token, chat, extra)
-                return
-            log("카드 발송 실패, 다른 방식으로 재시도:", r.status_code, r.text[:200])
-    send_text(token, chat, caption + ("\n" + extra if extra else ""), buttons())
+        with open(png, "rb") as f:
+            r = tg(token, "sendPhoto", {"chat_id": chat, "caption": plain_emoji(caption), "parse_mode": "HTML"},
+                   files={"photo": ("card.png", f, "image/png")})
+        if r.ok:
+            remember(chat, r.json()["result"]["message_id"], caption)
+            if extra:
+                send_text(token, chat, extra)
+            return
+        log("카드 발송 실패, 글로 보냄:", r.status_code, r.text[:200])
+    send_text(token, chat, caption + ("\n" + extra if extra else ""))
 
 
 def main():

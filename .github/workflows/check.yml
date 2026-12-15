@@ -107,6 +107,16 @@ jobs:
           sudo pkill -f openvpn || true
           rm -f /tmp/nordauth.txt /tmp/kr.ovpn || true
 
+      - name: 보낸 글 기록 저장 (황소 프리미엄 편집기가 읽어서 프리미엄 이모지 입힘)
+        if: always()
+        run: |
+          [ -f premium_post.json ] || exit 0
+          git add premium_post.json
+          git diff --cached --quiet && exit 0
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "보낸 글 기록"
+          git pull -q --rebase || true
+          git push -q || true
+
       - name: 예약 실행 유지 (45일마다 빈 커밋)
         if: github.event_name == 'schedule'
         run: |
