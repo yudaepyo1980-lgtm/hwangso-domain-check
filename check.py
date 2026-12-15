@@ -287,18 +287,18 @@ def judge_status(code):
 def describe_error(e):
     s = f"{type(e).__name__} {e}"
     if isinstance(e, requests.Timeout) or re.search(r"timed? ?out", s, re.I):
-        return "접속실패(타임아웃)"
+        return "응답 없음(너무 느림)"
     if re.search(r"NameResolution|Name or service not known|nodename nor servname|getaddrinfo", s):
-        return "접속실패(주소를 찾을 수 없음)"
+        return "도메인이 서버에 연결 안 됨"
     if isinstance(e, requests.exceptions.SSLError) or re.search(r"SSL|certificate", s, re.I):
-        return "접속실패(보안인증서 오류)"
+        return "보안인증서(https) 오류"
     if re.search(r"refused", s, re.I):
-        return "접속실패(연결 거부)"
+        return "서버가 접속을 거부함"
     if re.search(r"reset|aborted|RemoteDisconnected", s, re.I):
-        return "접속실패(연결 끊김)"
+        return "접속 중 끊김"
     if isinstance(e, requests.TooManyRedirects):
-        return "접속실패(리다이렉트 반복)"
-    return "접속실패(" + type(e).__name__ + ")"
+        return "주소가 계속 돌기만 함"
+    return "안 열림(" + type(e).__name__ + ")"
 
 
 def check_one(url):
@@ -541,31 +541,49 @@ def build_caption(S):
     """(사진 설명글, 이어서 보낼 상세글 또는 '') — 설명글은 텔레그램 한도(1024자) 안으로"""
     now, c = S["now"], S["cnt"]
     head = [f"{e('bull')} <b>{esc(S['title'])}</b>",
-            f"{e('time')} {now:%m/%d}({WEEK[now.weekday()]}) {now:%H:%M} 점검 · 다음 {esc(S['next'])}",
-            f"{e('target')} 한국 IP <code>{esc(S['ip'])}</code>" + (f" · {esc(S['server'])}" if S["server"] else ""),
-            "",
-            f"{e('chart')} <b>주소 {S['total']}개</b>   {e('ok')} {c['up']}   {e('warn')} {c['warn']}   "
-            f"{e('down')} {c['down']}   {e('redir')} {c['redir']}"]
-    for label, url, r in S.get("landings", []):
-        st = r["status"] if r else "down"
-        head.append(f"{e(SICON.get(st, 'down') if st != 'up' else 'ok')} {esc(label)} <code>{esc(url)}</code> {esc((r or {}).get('note', '확인 불가'))}")
+            f"{e('time')} {now:%m/%d}({WEEK[now.weekday()]}) {now:%H:%M} 점검 · 다음 점검 {esc(S['next'])}",
+            f"{e('target')} 한국 IP <code>{esc(S['ip'])}</code>" + (f" ({esc(S['server'])})" if S["server"] else "")]
 
-    body = []
+    summary = f"주소 {S['total']}개 중 <b>정상 {c['up']}</b>"
+    if c["down"]:
+        summary += f" · <b>안 열림 {c['down']}</b>"
+    if c["warn"]:
+        summary += f" · <b>제한 {c['warn']}</b>"
+    if c["redir"]:
+        summary += f" · <b>주소 바뀜 {c['redir']}</b>"
+    body = ["", f"{e('chart')} {summary}"]
+
     bad = [p for p in S["problems"] if p["status"] in ("down", "warn")]
     if bad:
-        body += ["", f"<b>접속 문제 {len(bad)}건</b>"]
+        body += ["", f"{e('down')} <b>안 열리는 주소 {len(bad)}개</b>"]
         for p in bad:
-            who = f"<b>{esc(p['name'])}</b> " if p["name"] else ""
-            body.append(f"{e(SICON[p['status']])} {who}{esc(p['note'])}\n<code>{esc(p['dom'])}</code>")
-    else:
-        body += ["", f"{e('ok')} <b>모든 주소 한국에서 정상 접속</b>"]
+            who = esc(p["name"]) if p["name"] else "주소"
+            body.append(f"• <b>{who}</b> — {esc(p['note'])}\n   <code>{esc(p['dom'])}</code>")
     for p in [p for p in S["problems"] if p["status"] == "redir"]:
         body.append(f"{e('redir')} <b>{esc(p['name'])}</b> 다른 주소로 넘어감\n"
-                    f"<code>{esc(p['dom'])}</code> → <code>{esc(show(p['final']))}</code>")
+                    f"   <code>{esc(p['dom'])}</code> → <code>{esc(show(p['final']))}</code>")
+
+    # 정상인 것 한눈에
+    ok = []
+    m = S.get("main")
+    if m and m["status"] == "up":
+        ok.append(f"• 메인화면 <code>{esc(S['main_dom'])}</code>")
+    for label, url, r in S.get("landings", []):
+        if r and r["status"] == "up":
+            ok.append(f"• {esc(label)} <code>{esc(url)}</code>")
+    comps = S["companies"]
+    good = [n for n, cc in comps if all(r["status"] == "up" for k in ("ref", "site", "land", "ads", "channel") for r in cc[k].values())]
+    if comps:
+        if len(good) == len(comps):
+            ok.append(f"• 제휴업체 {len(comps)}곳 주소 전부 ({', '.join(esc(n) for n in good)})")
+        elif good:
+            ok.append(f"• 제휴업체 {len(comps)}곳 중 {len(good)}곳 ({', '.join(esc(n) for n in good)})")
+    if ok:
+        body += ["", f"{e('ok')} <b>정상</b>"] + ok
 
     detail = []
     if not S["mismatch"]:
-        body.append(f"{e('target')} 시트 · 스폰서 화면 · 애즈랜딩 · 채널 업체 주소 모두 일치")
+        body += ["", f"{e('target')} <b>주소 비교</b> — 시트 · 스폰서 화면 · 랜딩 · 채널 모두 같음"]
     if S["mismatch"]:
         comps = dict(S["companies"])
         rows = []

@@ -15,7 +15,7 @@ SUB = (150, 156, 166)
 MUTED = (96, 102, 112)
 BRAND = (225, 29, 42)
 COLOR = {"up": (34, 197, 94), "warn": (245, 158, 11), "down": (239, 68, 68), "redir": (59, 130, 246)}
-LABEL = {"up": "정상", "warn": "제한", "down": "이상", "redir": "주소변경"}
+LABEL = {"up": "정상", "warn": "제한", "down": "안 열림", "redir": "주소변경"}
 WEEK = "월화수목금토일"
 
 FONT_FILES = [  # (일반, 굵게) — 깃허브(우분투 fonts-noto-cjk) / 맥
@@ -105,11 +105,11 @@ def render(S, out_path):
            font=font(26), fill=SUB)
     bad = S["cnt"]["down"] + S["cnt"]["warn"]
     if S["cnt"]["down"]:
-        txt, col = f"이상 {S['cnt']['down']}건", COLOR["down"]
+        txt, col = f"안 열림 {S['cnt']['down']}개", COLOR["down"]
     elif S["cnt"]["warn"]:
         txt, col = f"제한 {S['cnt']['warn']}건", COLOR["warn"]
     else:
-        txt, col = "이상 없음", COLOR["up"]
+        txt, col = "전부 정상", COLOR["up"]
     pill(d, W - P, 76, txt, font(28, True), (255, 255, 255), col, pad_x=22, h=56, anchor_right=True)
 
     # ── 점검 IP 줄
