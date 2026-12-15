@@ -3,13 +3,36 @@
   "main_url": "https://bulltv24.com/",
   "partners_url": "https://bulltv24.com/partners/",
   "landing_urls": [],
-  "telegram_channels": ["bulltv2027"],
+  "telegram_channels": [
+    "bulltv2027"
+  ],
   "telegram_lookback_hours": 24,
   "telegram_max_pages": 8,
   "exclude_hosts": [
-    "t.me", "telegram.me", "telegram.org", "telegram.dog",
+    "t.me",
+    "telegram.me",
+    "telegram.org",
+    "telegram.dog",
     "bulltv24.com",
-    "youtube.com", "youtu.be", "daum.net", "naver.com", "instagram.com",
-    "twitter.com", "x.com", "facebook.com", "google.com", "wordpress.org", "elementor.com"
-  ]
+    "youtube.com",
+    "youtu.be",
+    "daum.net",
+    "naver.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "facebook.com",
+    "google.com",
+    "wordpress.org",
+    "elementor.com"
+  ],
+  "official_note": "제휴사정보 시트(NUDEtv_통합 백업 & CS 히스토리) 활성 Y 업체 — 2026-12-15 기준. 주소 바뀌면 여기만 고치면 됨",
+  "official": {
+    "파라존": "https://www.parazone2024.com/?ac=p10796",
+    "아이스": "https://ice0101.com/?code=ndtv",
+    "버블": "https://bubb-7942.com/?code=ndtv",
+    "레고": "https://lego9253.com/?code=ndtv",
+    "호빵맨": "https://hmmh-77.com/?code=ndtv",
+    "도라에몽": "https://do-6363.com/?code=ndtv"
+  }
 }

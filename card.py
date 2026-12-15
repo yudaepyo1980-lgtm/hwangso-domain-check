@@ -71,11 +71,12 @@ def mix(c, a, base=PANEL):
 
 def render(S, out_path):
     comps = S["companies"]
-    mism = {n for n, _ in S["mismatch"]}
+    mism = {n: kind for n, kind, _ in S["mismatch"]}
+    LH = 40  # 주소 한 줄 높이
     row_h = []
     for name, c in comps:
-        n = max(len(c["site"]), len(c["channel"]), 1)
-        row_h.append(max(28 + n * 34 + 14, 108 if name in mism else 0))
+        n = sum(max(len(c[k]), 1) for k in ("ref", "site", "channel"))
+        row_h.append(max(22 + n * LH + 12, 112 if name in mism else 0))
     popup_lines = max(1, len(S["popups"]))
     H = (200 + 66 + 150 + 30 + (96 + popup_lines * 34) + 30
          + 70 + 50 + sum(row_h) + 30 + (len(S["notes"]) * 34) + 90)
@@ -156,28 +157,38 @@ def render(S, out_path):
     d.text((P, y + 10), "제휴업체 주소", font=font(30, True), fill=TEXT)
     d.text((W - P, y + 26), f"{len(comps)}곳", font=font(24), fill=SUB, anchor="rm")
     y += 70
-    c1, c2, c3 = P + 24, P + 250, P + 610  # 업체 / 스폰서 화면 / 텔레그램 채널
+    c1, c2 = P + 24, P + 214  # 업체 이름 / 주소들
+    tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
-    for cx, label in ((c1, "업체"), (c2, "스폰서 제휴사 화면"), (c3, "텔레그램 채널 글")):
-        d.text((cx, y + 25), label, font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c2, y + 25), "주소 (제휴사정보 시트 기준 · 스폰서 화면 · 텔레그램 채널)", font=font(21, True), fill=MUTED, anchor="lm")
     y += 50
+    uf = font(23)
     for (name, c), h in zip(comps, row_h):
         d.line((P + 16, y, W - P - 16, y), fill=LINE, width=1)
-        d.text((c1, y + 20), fit(d, name, font(27, True), c2 - c1 - 20), font=font(27, True), fill=TEXT)
+        d.text((c1, y + 22), fit(d, name, font(27, True), c2 - c1 - 16), font=font(27, True), fill=TEXT)
         if name in mism:
-            tag = "채널에만 있음" if not c["site"] else "주소 다름"
-            pill(d, c1, y + 60, tag, font(18, True), COLOR["warn"], mix(COLOR["warn"], 0.18), pad_x=10, h=30)
-        for cx, dct, width in ((c2, c["site"], c3 - c2 - 20), (c3, c["channel"], W - P - 24 - c3)):
+            pill(d, c1, y + 64, tagname[mism[name]], font(17, True), COLOR["warn"],
+                 mix(COLOR["warn"], 0.18), pad_x=9, h=28)
+        ry = y + 22 + LH / 2
+        ref = {x.split("/")[0] for x in c["ref"]}
+        for label, dct in (("시트", c["ref"]), ("스폰서", c["site"]), ("채널", c["channel"])):
+            pill(d, c2, ry - 14, label, font(17, True), SUB, mix(TEXT, 0.08), pad_x=9, h=28)
+            ux = c2 + 86
             if not dct:
-                d.text((cx, y + 36), "—", font=font(24), fill=MUTED, anchor="lm")
+                d.text((ux, ry), "—", font=uf, fill=MUTED, anchor="lm")
+                ry += LH
                 continue
-            ry = y + 36
-            for dm, r in sorted(dct.items()):
-                dot(d, cx + 7, ry, r["status"])
-                label = dm if r["status"] != "redir" else f"{dm} → {r['redirect']}"
-                d.text((cx + 24, ry), fit(d, label, font(23), width - 24), font=font(23),
-                       fill=TEXT if r["status"] == "up" else COLOR[r["status"]], anchor="lm")
-                ry += 34
+            for u, r in sorted(dct.items()):
+                dot(d, ux + 7, ry, r["status"])
+                text = u if r["status"] != "redir" else f"{u} → {r['redirect']}"
+                off = label != "시트" and ref and u.split("/")[0] not in ref  # 시트와 다른 주소
+                col = COLOR[r["status"]] if r["status"] != "up" else (COLOR["warn"] if off else TEXT)
+                tx = d.text((ux + 24, ry), fit(d, text, uf, W - P - 20 - ux - 24 - (90 if off else 0)), font=uf, fill=col, anchor="lm")
+                if off:
+                    ex = ux + 24 + tw(d, fit(d, text, uf, W - P - 20 - ux - 24 - 90), uf) + 12
+                    pill(d, ex, ry - 13, "시트와 다름", font(15, True), COLOR["warn"], mix(COLOR["warn"], 0.18), pad_x=8, h=26)
+                ry += LH
         y += h
     y += 30
 

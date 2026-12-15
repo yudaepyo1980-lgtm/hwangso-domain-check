@@ -41,6 +41,7 @@ HEADERS = {
 }
 TIMEOUT = 15
 SOURCES = {
+    "sheet": "제휴사정보 시트",
     "landing": "워드프레스 랜딩",
     "main": "메인화면·팝업",
     "partners": "스폰서 제휴사",
@@ -386,6 +387,13 @@ def dom(url):
     return bare_host(host_of(url))
 
 
+def show(url):
+    """보여주기용 주소: https://, www., 뒤의 ?code=ndtv 같은 꼬리 없이 도메인(+경로)만"""
+    s = re.sub(r"^https?://(www\.)?", "", url.strip(), flags=re.I)
+    s = re.split(r"[?#]", s)[0]
+    return s.rstrip("/")
+
+
 def next_run(now):
     for h in SCHEDULE_HOURS:
         if now.hour < h:
@@ -405,37 +413,48 @@ def build_summary(cfg, ipinfo, t, results):
         if it["sources"] == {"main"} and url == cfg["main_url"]:
             continue
         name = it["company"] or dom(url)
-        c = companies.setdefault(name, {"site": {}, "channel": {}})
+        c = companies.setdefault(name, {"ref": {}, "site": {}, "channel": {}})
+        if "sheet" in it["sources"]:
+            c["ref"][show(url)] = by_url[url]
         if it["sources"] & {"partners", "landing", "main"}:
-            c["site"][dom(url)] = by_url[url]
+            c["site"][show(url)] = by_url[url]
         if "telegram" in it["sources"]:
-            c["channel"][dom(url)] = by_url[url]
-    # 같은 도메인을 가진 이름 없는 항목은 이름 있는 업체로 합친다
+            c["channel"][show(url)] = by_url[url]
+    # 이름을 못 찾은 항목(이름이 도메인)은 같은 도메인을 쓰는 업체로 합친다
     for name in [n for n in companies if "." in n]:
         for other, c in companies.items():
-            if other != name and "." not in other and (name in c["site"] or name in c["channel"]):
-                for k in ("site", "channel"):
+            if other != name and "." not in other and any(
+                    bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) == name
+                    for u in list(c["ref"]) + list(c["site"]) + list(c["channel"])):
+                for k in ("ref", "site", "channel"):
                     c[k].update(companies[name][k])
                 companies[name] = None
                 break
     companies = {k: v for k, v in companies.items() if v}
 
-    mismatch = []
-    for name, c in companies.items():
-        s, ch = set(c["site"]), set(c["channel"])
-        if s and ch and s != ch:
-            mismatch.append((name, "사이트 " + ", ".join(sorted(s)) + " / 채널 " + ", ".join(sorted(ch))))
-        elif ch and not s:
-            mismatch.append((name, "채널에만 있음(사이트 스폰서 목록에 없음)"))
+    def doms(urls):
+        return {bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) for u in urls}
 
-    order = lambda kv: (0 if kv[1]["site"] else 1, kv[0])
+    mismatch = []  # (업체, 종류, 설명) 종류: sheet_diff / no_sheet / not_posted
+    for name, c in companies.items():
+        r, si, ch = doms(c["ref"]), doms(c["site"]), doms(c["channel"])
+        if r:
+            wrong = [w for w, d in (("스폰서", si), ("채널", ch)) if d and d != r]
+            if wrong:
+                mismatch.append((name, "sheet_diff", "/".join(wrong) + " 주소가 시트와 다름"))
+            elif not si and not ch:
+                mismatch.append((name, "not_posted", "스폰서 화면·채널 어디에도 없음"))
+        elif si or ch:
+            mismatch.append((name, "no_sheet", "시트에 없는 업체"))
+
+    order = lambda kv: (0 if kv[1]["ref"] else 1, 0 if kv[1]["site"] else 1, kv[0])
     problems = []
     for r in results:
         if r["status"] in ("down", "warn", "redir"):
             it = t.items[r["url"]]
             name = it["company"] or ""
             where = " · ".join(SOURCES[s] for s in SOURCES if s in it["sources"])
-            problems.append({**r, "name": name, "where": where, "dom": dom(r["url"])})
+            problems.append({**r, "name": name, "where": where, "dom": show(r["url"])})
     problems.sort(key=lambda p: {"down": 0, "warn": 1, "redir": 2}[p["status"]])
 
     server = os.getenv("VPN_SERVER", "").replace(".nordvpn.com", "")
@@ -457,56 +476,128 @@ def esc(s):
 
 WEEK = "월화수목금토일"
 
+# 텔레그램 프리미엄(커스텀) 이모지 — 황소 봇들이 쓰는 것과 같은 id. 안 되는 곳에서는 뒤의 기본 이모지로 보인다.
+PE = {
+    "bull": ("6086996246537445169", "🐂"),   # 움직이는 황소 (공식 로고)
+    "ok": ("5386623540260781985", "✅"),
+    "down": ("5413385292503623006", "🔴"),
+    "warn": ("5271655271565904662", "⚡"),
+    "redir": ("5375338737028841420", "🔄"),
+    "chart": ("5231200819986047254", "📊"),
+    "time": ("5373236586760651455", "⏱"),
+    "target": ("5310278924616356636", "🎯"),
+    "notice": ("5424818078833715060", "📣"),
+    "tg": ("5330237710655306682", "✈️"),
+    "star": ("5395462686035168121", "⭐"),
+}
+SICON = {"up": "ok", "warn": "warn", "down": "down", "redir": "redir"}
+TAGNAME = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
+MAIN_URL = "https://bulltv24.com/"
+
+
+def e(key):
+    eid, alt = PE[key]
+    return f'<tg-emoji emoji-id="{eid}">{alt}</tg-emoji>'
+
+
+def plain_emoji(text):
+    """커스텀 이모지를 못 쓰는 경우를 위한 기본 이모지 버전"""
+    return re.sub(r'<tg-emoji emoji-id="\d+">(.*?)</tg-emoji>', r"\1", text)
+
+
+def visible_len(text):
+    return len(html.unescape(re.sub(r"<[^>]+>", "", text)))
+
 
 def build_caption(S):
-    now = S["now"]
-    c = S["cnt"]
-    ip = f"🇰🇷 {esc(S['ip'])}" + (f" ({esc(S['server'])})" if S["server"] else "")
-    lines = [f"<b>🐂 {esc(S['title'])}</b> · {now:%m/%d}({WEEK[now.weekday()]}) {now:%H:%M}",
-             f"{ip} · 주소 {S['total']}개 · ✅{c['up']} ⚠️{c['warn']} ❌{c['down']} 🔀{c['redir']}"]
+    """(사진 설명글, 이어서 보낼 상세글 또는 '') — 설명글은 텔레그램 한도(1024자) 안으로"""
+    now, c = S["now"], S["cnt"]
+    head = [f"{e('bull')} <b>{esc(S['title'])}</b>",
+            f"{e('time')} {now:%m/%d}({WEEK[now.weekday()]}) {now:%H:%M} 점검 · 다음 {esc(S['next'])}",
+            f"{e('target')} 한국 IP <code>{esc(S['ip'])}</code>" + (f" · {esc(S['server'])}" if S["server"] else ""),
+            "",
+            f"{e('chart')} <b>주소 {S['total']}개</b>   {e('ok')} {c['up']}   {e('warn')} {c['warn']}   "
+            f"{e('down')} {c['down']}   {e('redir')} {c['redir']}"]
+
+    body = []
     bad = [p for p in S["problems"] if p["status"] in ("down", "warn")]
     if bad:
-        lines.append("")
+        body += ["", f"<b>접속 문제 {len(bad)}건</b>"]
         for p in bad:
-            who = f"{esc(p['name'])} " if p["name"] else ""
-            lines.append(f"{ICON[p['status']]} {who}<code>{esc(p['dom'])}</code> — {esc(p['note'])} ({esc(p['where'])})")
+            who = f"<b>{esc(p['name'])}</b> " if p["name"] else ""
+            body.append(f"{e(SICON[p['status']])} {who}{esc(p['note'])}\n<code>{esc(p['dom'])}</code>")
     else:
-        lines += ["", "✅ 모든 주소 한국에서 정상 접속"]
-    redir = [p for p in S["problems"] if p["status"] == "redir"]
-    for p in redir:
-        lines.append(f"🔀 {esc(p['name'])} <code>{esc(p['dom'])}</code> → <code>{esc(p['redirect'])}</code>")
+        body += ["", f"{e('ok')} <b>모든 주소 한국에서 정상 접속</b>"]
+    for p in [p for p in S["problems"] if p["status"] == "redir"]:
+        body.append(f"{e('redir')} <b>{esc(p['name'])}</b> 다른 주소로 넘어감\n"
+                    f"<code>{esc(p['dom'])}</code> → <code>{esc(show(p['final']))}</code>")
+
+    detail = []
     if S["mismatch"]:
-        lines += ["", "<b>🔗 사이트·채널 주소 확인 필요</b>"]
-        lines += [f"• {esc(n)}: {esc(m)}" for n, m in S["mismatch"]]
-    return "\n".join(lines)
+        comps = dict(S["companies"])
+        rows = []
+        for n, kind, _ in S["mismatch"]:
+            cc = comps[n]
+            rows.append(f"<b>{esc(n)}</b> · {TAGNAME[kind]}")
+            if cc["ref"]:
+                rows.append("시트    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["ref"])))
+            if cc["site"]:
+                rows.append("스폰서  " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["site"])))
+            if cc["channel"]:
+                rows.append("채널    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["channel"])))
+        detail = ["", f"{e('notice')} <b>시트 기준 주소 확인 필요 {len(S['mismatch'])}곳</b>",
+                  "<blockquote expandable>" + "\n".join(rows) + "</blockquote>"]
+
+    caption = "\n".join(head + body + detail)
+    if visible_len(caption) <= 1000:
+        return caption, ""
+    caption = "\n".join(head + body)
+    if visible_len(caption) > 1000:  # 문제가 아주 많을 때: 숫자만 사진에, 목록은 글로
+        return "\n".join(head), "\n".join(body + detail).strip()
+    return caption, "\n".join(detail).strip()
 
 
-def send_text(token, chat, text):
-    r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=20, json={
-        "chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
-    if not r.ok:  # 서식 문제면 글자만이라도 보낸다
-        requests.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=20, json={
-            "chat_id": chat, "text": re.sub(r"<[^>]+>", "", text), "disable_web_page_preview": True})
-        log("텔레그램 서식 오류로 글자만 보냄:", r.status_code)
+def buttons():
+    return {"inline_keyboard": [[
+        {"text": "황소TV 메인", "url": MAIN_URL, "icon_custom_emoji_id": PE["bull"][0]},
+        {"text": "스폰서 제휴사", "url": MAIN_URL + "partners/", "icon_custom_emoji_id": PE["star"][0]},
+    ]]}
 
 
-def send_report(text, png=None):
+def tg(token, method, data, files=None):
+    r = requests.post(f"https://api.telegram.org/bot{token}/{method}", timeout=60, data=data, files=files)
+    return r
+
+
+def send_text(token, chat, text, markup=None):
+    base = {"chat_id": chat, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+    if markup:
+        base["reply_markup"] = json.dumps(markup)
+    for t in (text, plain_emoji(text)):  # 커스텀 이모지가 거부되면 기본 이모지로
+        r = tg(token, "sendMessage", {**base, "text": t})
+        if r.ok:
+            return
+        log("글 발송 실패:", r.status_code, r.text[:200])
+    tg(token, "sendMessage", {"chat_id": chat, "text": re.sub(r"<[^>]+>", "", plain_emoji(text))})
+
+
+def send_report(caption, extra="", png=None):
     token, chat = os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")
     if os.getenv("DRY_RUN") or not token or not chat:
-        log("── 보고 미리보기 (텔레그램 미발송) ──\n" + re.sub(r"<[^>]+>", "", text))
+        log("── 보고 미리보기 (텔레그램 미발송) ──\n" + html.unescape(re.sub(r"<[^>]+>", "", caption + "\n" + extra)))
         return
     if png:
-        cap = text if len(text) <= 1000 else text[:text.rfind("\n", 0, 1000)]
-        with open(png, "rb") as f:
-            r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto", timeout=60,
-                              data={"chat_id": chat, "caption": cap, "parse_mode": "HTML"},
-                              files={"photo": ("card.png", f, "image/png")})
-        if r.ok:
-            if len(cap) < len(text):  # 설명글이 길면 나머지는 이어서 글로
-                send_text(token, chat, text[len(cap):].strip())
-            return
-        log("카드 발송 실패, 글로 보냄:", r.status_code)
-    send_text(token, chat, text)
+        for cap, markup in ((caption, buttons()), (plain_emoji(caption), buttons()), (plain_emoji(caption), None)):
+            with open(png, "rb") as f:
+                r = tg(token, "sendPhoto", {"chat_id": chat, "caption": cap, "parse_mode": "HTML",
+                                            **({"reply_markup": json.dumps(markup)} if markup else {})},
+                       files={"photo": ("card.png", f, "image/png")})
+            if r.ok:
+                if extra:
+                    send_text(token, chat, extra)
+                return
+            log("카드 발송 실패, 다른 방식으로 재시도:", r.status_code, r.text[:200])
+    send_text(token, chat, caption + ("\n" + extra if extra else ""), buttons())
 
 
 def main():
@@ -515,11 +606,13 @@ def main():
     ipinfo = exit_ip()
     log(f"출구 국가: {ipinfo['country'] or '확인불가'}")
     if expect and ipinfo["country"] != expect:
-        send_report(f"⚠️ <b>{esc(cfg['title'])}</b> 건너뜀\n한국 IP 연결에 실패해서 이번 회차는 점검하지 않았습니다 "
-                    f"(현재 출구 국가: {esc(ipinfo['country'] or '확인불가')}). 다음 회차에 다른 한국 서버로 다시 시도합니다.")
+        send_report(f"{e('warn')} <b>{esc(cfg['title'])} · 이번 회차 건너뜀</b>\n한국 IP 연결에 실패해서 점검하지 않았습니다 "
+                    f"(현재 출구 국가: {esc(ipinfo['country'] or '확인불가')}).\n다음 회차에 다른 한국 서버로 다시 시도합니다.")
         return 0
 
     t = Targets()
+    for name, url in cfg.get("official", {}).items():  # 시트 기준 주소도 같이 점검
+        t.add(url, "sheet", name)
     collect_web(cfg, t)
     collect_telegram(cfg, t)
     log("모은 주소:", {SOURCES[k]: t.count(k) for k in SOURCES}, "중복 제외", len(t.items))
@@ -536,7 +629,8 @@ def main():
         png = card.render(S, os.path.join(HERE, "card.png"))
     except Exception as e:  # 카드가 안 만들어져도 글 보고는 나간다
         log("카드 생성 실패:", type(e).__name__, e)
-    send_report(build_caption(S), png)
+    caption, extra = build_caption(S)
+    send_report(caption, extra, png)
     return 0
 
 

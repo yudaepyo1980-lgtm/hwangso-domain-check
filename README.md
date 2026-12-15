@@ -24,6 +24,7 @@ Cloudflare 같은 "사람 확인" 화면은 서버까지 닿았다는 뜻이라 
 ## 설정 바꾸기
 
 - 랜딩 추가·변경, 텔레그램 채널 추가: `config.json`
+- 업체 기준 주소(제휴사정보 시트 활성 업체): `config.json` 의 `official` — 시트가 비공개라 주소가 바뀌면 여기도 같이 고쳐야 함. 카드에서 스폰서 화면·채널 주소가 이와 다르면 "시트와 다름"으로 표시
 - 점검 시각: `.github/workflows/check.yml` 의 `cron` (UTC 기준, 한국시간 −9시간)
 - 지금 바로 점검: 저장소 Actions → 황소티비 도메인 점검 → Run workflow, 또는 `gh workflow run check.yml -R yudaepyo1980-lgtm/hwangso-domain-check`
 
