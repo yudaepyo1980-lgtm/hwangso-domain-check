@@ -75,7 +75,7 @@ def render(S, out_path):
     LH = 40  # 주소 한 줄 높이
     row_h = []
     for name, c in comps:
-        n = sum(max(len(c[k]), 1) for k in ("ref", "site", "channel"))
+        n = sum(max(len(c[k]), 1) for k in ("ref", "site", "land", "channel"))
         row_h.append(max(22 + n * LH + 12, 112 if name in mism else 0))
     popup_lines = max(1, len(S["popups"]))
     H = (200 + 66 + 150 + 30 + (96 + popup_lines * 34) + 30
@@ -161,7 +161,7 @@ def render(S, out_path):
     tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
     d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
-    d.text((c2, y + 25), "주소 (제휴사정보 시트 기준 · 스폰서 화면 · 텔레그램 채널)", font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c2, y + 25), "주소 (제휴사정보 시트 기준 · 스폰서 화면 · 애즈랜딩 · 텔레그램 채널)", font=font(21, True), fill=MUTED, anchor="lm")
     y += 50
     uf = font(23)
     for (name, c), h in zip(comps, row_h):
@@ -172,7 +172,7 @@ def render(S, out_path):
                  mix(COLOR["warn"], 0.18), pad_x=9, h=28)
         ry = y + 22 + LH / 2
         ref = {x.split("/")[0] for x in c["ref"]}
-        for label, dct in (("시트", c["ref"]), ("스폰서", c["site"]), ("채널", c["channel"])):
+        for label, dct in (("시트", c["ref"]), ("스폰서", c["site"]), ("랜딩", c["land"]), ("채널", c["channel"])):
             pill(d, c2, ry - 14, label, font(17, True), SUB, mix(TEXT, 0.08), pad_x=9, h=28)
             ux = c2 + 86
             if not dct:

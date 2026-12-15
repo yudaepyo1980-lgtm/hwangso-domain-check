@@ -42,7 +42,7 @@ HEADERS = {
 TIMEOUT = 15
 SOURCES = {
     "sheet": "제휴사정보 시트",
-    "landing": "워드프레스 랜딩",
+    "landing": "워드프레스 애즈랜딩",
     "main": "메인화면·팝업",
     "partners": "스폰서 제휴사",
     "telegram": "텔레그램 채널",
@@ -412,12 +412,16 @@ def build_summary(cfg, ipinfo, t, results):
     for url, it in t.items.items():
         if it["sources"] == {"main"} and url == cfg["main_url"]:
             continue
+        if url in cfg.get("landing_urls", []) and it["sources"] == {"landing"}:
+            continue
         name = it["company"] or dom(url)
-        c = companies.setdefault(name, {"ref": {}, "site": {}, "channel": {}})
+        c = companies.setdefault(name, {"ref": {}, "site": {}, "land": {}, "channel": {}})
         if "sheet" in it["sources"]:
             c["ref"][show(url)] = by_url[url]
-        if it["sources"] & {"partners", "landing", "main"}:
+        if it["sources"] & {"partners", "main"}:
             c["site"][show(url)] = by_url[url]
+        if "landing" in it["sources"]:
+            c["land"][show(url)] = by_url[url]
         if "telegram" in it["sources"]:
             c["channel"][show(url)] = by_url[url]
     # 이름을 못 찾은 항목(이름이 도메인)은 같은 도메인을 쓰는 업체로 합친다
@@ -425,8 +429,8 @@ def build_summary(cfg, ipinfo, t, results):
         for other, c in companies.items():
             if other != name and "." not in other and any(
                     bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) == name
-                    for u in list(c["ref"]) + list(c["site"]) + list(c["channel"])):
-                for k in ("ref", "site", "channel"):
+                    for u in list(c["ref"]) + list(c["site"]) + list(c["land"]) + list(c["channel"])):
+                for k in ("ref", "site", "land", "channel"):
                     c[k].update(companies[name][k])
                 companies[name] = None
                 break
@@ -437,14 +441,14 @@ def build_summary(cfg, ipinfo, t, results):
 
     mismatch = []  # (업체, 종류, 설명) 종류: sheet_diff / no_sheet / not_posted
     for name, c in companies.items():
-        r, si, ch = doms(c["ref"]), doms(c["site"]), doms(c["channel"])
+        r, si, la, ch = doms(c["ref"]), doms(c["site"]), doms(c["land"]), doms(c["channel"])
         if r:
-            wrong = [w for w, d in (("스폰서", si), ("채널", ch)) if d and d != r]
+            wrong = [w for w, d in (("스폰서", si), ("랜딩", la), ("채널", ch)) if d and d != r]
             if wrong:
                 mismatch.append((name, "sheet_diff", "/".join(wrong) + " 주소가 시트와 다름"))
-            elif not si and not ch:
-                mismatch.append((name, "not_posted", "스폰서 화면·채널 어디에도 없음"))
-        elif si or ch:
+            elif not si and not ch and not la:
+                mismatch.append((name, "not_posted", "스폰서 화면·랜딩·채널 어디에도 없음"))
+        elif si or la or ch:
             mismatch.append((name, "no_sheet", "시트에 없는 업체"))
 
     order = lambda kv: (0 if kv[1]["ref"] else 1, 0 if kv[1]["site"] else 1, kv[0])
@@ -542,6 +546,8 @@ def build_caption(S):
                 rows.append("시트    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["ref"])))
             if cc["site"]:
                 rows.append("스폰서  " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["site"])))
+            if cc["land"]:
+                rows.append("랜딩    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["land"])))
             if cc["channel"]:
                 rows.append("채널    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["channel"])))
         detail = ["", f"{e('notice')} <b>시트 기준 주소 확인 필요 {len(S['mismatch'])}곳</b>",
