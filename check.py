@@ -415,10 +415,12 @@ def show(url):
 
 
 def next_run(now):
+    """다음 회차 시각. 깃허브가 몇 분 일찍/늦게 돌려도(08:57 등) 지금 회차를 '다음'으로 적지 않게 1시간 여유"""
+    m = now.hour * 60 + now.minute + 60
     for h in SCHEDULE_HOURS:
-        if now.hour < h:
-            return f"{h:02d}:00"
-    return f"내일 {SCHEDULE_HOURS[0]:02d}:00"
+        if h * 60 > m:
+            return f"{h}시"
+    return f"내일 {SCHEDULE_HOURS[0]}시"
 
 
 def build_summary(cfg, ipinfo, t, results):
