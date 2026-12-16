@@ -2,8 +2,11 @@ name: 황소티비 도메인 점검 (한국 IP)
 
 on:
   schedule:
-    # 하루 4번 (한국시간 09:00 · 13:00 · 18:00 · 22:00). 깃허브 예약 실행은 몇~십여 분 늦을 수 있음
-    - cron: "0 0,4,9,13 * * *"
+    # 하루 4번 (한국시간 09 · 13 · 18 · 22시). 깃허브가 정각 예약을 자주 건너뛰어서(12-15 세 번 누락)
+    # 정각을 피한 시각 + 30분 뒤 예비 실행. 예비는 그 회차에 이미 올렸으면 건너뜀(gate)
+    - cron: "7 0,4,9,13 * * *"
+    - cron: "37 0,4,9,13 * * *"
+    - cron: "57 0,4,9,13 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        run: |
+          GO=true
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -f premium_post.json ]; then
+            LAST=$(python3 -c "import json;d=json.load(open('premium_post.json'));print(max([p.get('t',0) for p in d] or [0]))")
+            # 이번 회차(최근 70분 안)에 이미 보냈으면 예비 실행은 건너뜀
+            [ $(( $(date +%s) - ${LAST%.*} )) -lt 4200 ] && GO=false
+          fi
+          echo "go=$GO" >> "$GITHUB_OUTPUT"; echo "go=$GO"
+
   check:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
