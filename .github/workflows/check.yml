@@ -2,11 +2,10 @@ name: 황소티비 도메인 점검 (한국 IP)
 
 on:
   schedule:
-    # 하루 4번 (한국시간 09 · 13 · 18 · 22시). 깃허브가 정각 예약을 자주 건너뛰어서(12-15 세 번 누락)
-    # 정각을 피한 시각 + 30분 뒤 예비 실행. 예비는 그 회차에 이미 올렸으면 건너뜀(gate)
-    - cron: "7 0,4,9,13 * * *"
-    - cron: "37 0,4,9,13 * * *"
-    - cron: "57 0,4,9,13 * * *"
+    # 하루 4번 (한국시간 09 · 13 · 18 · 22시). 깃허브가 특정 시각 예약을 통째로 건너뛰는 일이 잦아서
+    # (12-15 13·18·22시, 12-16 13시 누락) 10분마다 깨워 보고, 회차 시각이 지났는데 아직 안 올렸으면 그때 점검.
+    # 깨우는 건 10초짜리 gate 만 돌고, 실제 점검은 회차당 1번.
+    - cron: "3-59/10 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,13 +24,26 @@ jobs:
       - uses: actions/checkout@v4
       - id: g
         run: |
-          GO=true
-          if [ "${{ github.event_name }}" = "schedule" ] && [ -f premium_post.json ]; then
-            LAST=$(python3 -c "import json;d=json.load(open('premium_post.json'));print(max([p.get('t',0) for p in d] or [0]))")
-            # 이번 회차(최근 70분 안)에 이미 보냈으면 예비 실행은 건너뜀
-            [ $(( $(date +%s) - ${LAST%.*} )) -lt 4200 ] && GO=false
-          fi
-          echo "go=$GO" >> "$GITHUB_OUTPUT"; echo "go=$GO"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, time, datetime as dt
+          go = True
+          if os.environ["EV"] == "schedule":
+              kst = dt.timezone(dt.timedelta(hours=9))
+              now = dt.datetime.now(kst)
+              slots = [now.replace(hour=h, minute=0, second=0, microsecond=0) for h in (9, 13, 18, 22)]
+              past = [x for x in slots if x <= now] or [slots[-1] - dt.timedelta(days=1)]
+              slot = past[-1]
+              try:
+                  last = max([p.get("t", 0) for p in json.load(open("premium_post.json"))] or [0])
+              except Exception:
+                  last = 0
+              # 회차 시각 지난 뒤 3시간 안이고, 그 회차에 아직 안 올렸을 때만
+              go = (now - slot).total_seconds() < 3 * 3600 and last < slot.timestamp()
+              print(f"slot={slot:%m-%d %H:%M} last={dt.datetime.fromtimestamp(last, kst):%m-%d %H:%M}", flush=True, file=__import__("sys").stderr)
+          print(f"go={'true' if go else 'false'}")
+          PY
+        env:
+          EV: ${{ github.event_name }}
 
   check:
     needs: gate
