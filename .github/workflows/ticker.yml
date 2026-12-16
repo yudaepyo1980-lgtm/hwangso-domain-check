@@ -1,0 +1,77 @@
+name: 점검 시계 (09·13·18·22시에 점검 실행)
+
+# 깃허브 예약 실행(schedule)이 이 계정에서 거의 안 돌아서(12-15~16 회차 대부분 누락),
+# 이 워크플로가 약 5시간 40분씩 켜져 있으면서 시각이 되면 check.yml 을 실행시키고,
+# 끝나기 직전에 자기 자신을 다시 실행해 계속 이어간다. (황소봇과 같은 방식, 토큰 따로 필요 없음)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 * * * *"   # 이어 실행이 끊겼을 때 되살리는 안전망 (돌면 좋고, 안 돌아도 됨)
+
+concurrency:
+  group: hwangso-domain-ticker
+  cancel-in-progress: true   # 새 시계가 켜지면 옛 시계는 정리 → 항상 하나만
+
+permissions:
+  contents: read
+  actions: write   # check.yml 과 자기 자신을 실행하기 위해
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: 시각 지켜보다가 점검 실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, subprocess, time, datetime as dt
+
+          HOURS = (9, 13, 18, 22)      # check.py SCHEDULE_HOURS 와 맞출 것 (한국시간)
+          START_AFTER = 5 * 60         # 회차 시각 5분 뒤부터
+          GIVE_UP = 3 * 3600           # 3시간 지나면 그 회차는 포기
+          RETRY = 40 * 60              # 실행시켰는데 40분 안에 글이 없으면 다시
+          LIFE = 5 * 3600 + 40 * 60    # 이만큼 돌고 다음 시계에 넘김
+          REPO = os.environ["REPO"]
+          KST = dt.timezone(dt.timedelta(hours=9))
+
+          def gh(*a):
+              return subprocess.run(["gh", *a], capture_output=True, text=True)
+
+          def last_post():
+              r = gh("api", f"repos/{REPO}/contents/premium_post.json", "--jq", ".content")
+              try:
+                  d = json.loads(base64.b64decode(r.stdout))
+                  return max([p.get("t", 0) for p in d] or [0])
+              except Exception:
+                  return None   # 못 읽으면 이번엔 판단 보류
+
+          def current_slot(now):
+              s = [now.replace(hour=h, minute=0, second=0, microsecond=0) for h in HOURS]
+              past = [x for x in s if x <= now] or [s[-1] - dt.timedelta(days=1)]
+              return past[-1]
+
+          def check_busy():
+              r = gh("run", "list", "-R", REPO, "-w", "check.yml", "-L", "5", "--json", "status",
+                     "--jq", '[.[]|select(.status!="completed")]|length')
+              return r.stdout.strip() not in ("0", "")
+
+          t0 = time.time()
+          fired = {}   # 회차 → 마지막으로 실행시킨 시각
+          while time.time() - t0 < LIFE:
+              now = dt.datetime.now(KST)
+              slot = current_slot(now)
+              age = (now - slot).total_seconds()
+              if START_AFTER <= age < GIVE_UP and time.time() - fired.get(slot, 0) > RETRY:
+                  last = last_post()
+                  if last is not None and last < slot.timestamp() and not check_busy():
+                      r = gh("workflow", "run", "check.yml", "-R", REPO)
+                      print(f"{now:%m-%d %H:%M} {slot:%H}시 회차 점검 실행 → {r.returncode} {r.stderr.strip()}", flush=True)
+                      fired[slot] = time.time()
+              time.sleep(60)
+
+          r = gh("workflow", "run", "ticker.yml", "-R", REPO)
+          print("다음 시계 실행:", r.returncode, r.stderr.strip(), flush=True)
+          PY
