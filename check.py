@@ -3,7 +3,7 @@
 한국 IP(NordVPN 한국 서버, 깃허브 Actions에서 매번 다른 서버로 연결)로
 아래 곳에 걸린 주소를 모아서 실제로 열리는지 확인하고 텔레그램 채널로 보고한다.
 
-  1) 워드프레스 랜딩 · 애즈랜딩 (config.json landings)
+  1) 구글애즈 광고랜딩페이지 (config.json landings, 2개 이상이면 -1, -2 …)
   2) 황소티비 메인화면 (사이트 자체 + 켜져 있는 팝업의 연결 주소)
   3) 스폰서 제휴사 화면 (각 제휴업체 방문 주소 전부)
   4) 텔레그램 채널에 올라간 제휴업체 주소 (최근 N시간 글의 본문 링크 + 버튼 링크)
@@ -42,13 +42,13 @@ HEADERS = {
 TIMEOUT = 15
 SOURCES = {
     "sheet": "제휴사정보 시트",
-    "landing": "워드프레스 랜딩",
-    "ads": "애즈랜딩",
     "main": "메인화면·팝업",
     "banner": "메인 배너",
     "partners": "스폰서 제휴사",
     "telegram": "텔레그램 채널",
 }
+LAND_NAME = "구글애즈 광고랜딩페이지"
+LANDS = []  # [(키, 이름, 짧은 이름, 주소)] — load_config 가 채운다
 ICON = {"up": "✅", "warn": "⚠️", "down": "❌", "redir": "🔀"}
 SCHEDULE_HOURS = (9, 13, 18, 22)  # check.yml 의 cron 과 맞출 것 (한국시간)
 
@@ -64,7 +64,20 @@ def log(*a):
 
 def load_config():
     with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
-        return json.load(f)
+        cfg = json.load(f)
+    set_landings(cfg.get("landings", []))
+    return cfg
+
+
+def set_landings(urls):
+    """광고랜딩페이지 이름 붙이기: 1개면 번호 없이, 2개 이상이면 적힌 순서대로 -1, -2 …"""
+    for k, *_ in LANDS:
+        SOURCES.pop(k, None)
+    LANDS.clear()
+    for i, url in enumerate(urls, 1):
+        no = f"-{i}" if len(urls) > 1 else ""
+        LANDS.append((f"land{i}", LAND_NAME + no, "광고랜딩" + no, url))
+        SOURCES[f"land{i}"] = LAND_NAME + no
 
 
 def host_of(url):
@@ -112,6 +125,7 @@ class Targets:
         self.ignore = set(ignore)  # 보고에서 뺄 업체 (config.json ignore_companies)
         self.items = {}  # url -> {"sources": set, "company": str, "posts": set}
         self.notes = {k: [] for k in SOURCES}  # 출처별 안내 문구
+        self.go = {}  # 사이트 경유 주소(/go/…) -> 실제 업체 주소
         self.popups = []  # 켜진 팝업 [(제목, 주소)]
 
     def add(self, url, source, company="", post=""):
@@ -129,12 +143,33 @@ class Targets:
         return sum(1 for it in self.items.values() if source in it["sources"])
 
 
-def external_links(page, cfg):
+def real_url(url, t, src):
+    """사이트가 업체 링크를 bulltv24.com/go/… 경유 주소로 걸어 두므로(2026-12-19~) 실제로 넘어가는 주소를 알아낸다"""
+    if not re.match(r"https?://[^/]+/go/[^/?#]+", url):
+        return url
+    if url not in t.go:
+        t.go[url] = ""
+        for i in range(3):
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False)
+                t.go[url] = urljoin(url, r.headers.get("Location", "")) if r.is_redirect else ""
+                break
+            except requests.RequestException:
+                time.sleep(2)
+    if not t.go[url]:
+        note = f"{SOURCES[src]} 경유 주소가 업체로 연결 안 됨: {url}"
+        if note not in t.notes[src]:
+            t.notes[src].append(note)
+    return t.go[url] or url
+
+
+def external_links(page, cfg, t, src, selector="a[href]"):
     """렌더링된 페이지에서 바깥으로 나가는 링크(제외 목록 빼고) [(주소, 글자)]"""
     links = page.eval_on_selector_all(
-        "a[href]",
+        selector,
         "els => els.map(e => [e.href, (e.getAttribute('aria-label') || e.innerText || e.title || '').trim()])")
-    return [(h, re.sub(r"\s+", " ", t)) for h, t in links if not excluded(h, cfg)]
+    links = [(real_url(h, t, src), re.sub(r"\s+", " ", txt)) for h, txt in links]
+    return [(h, txt) for h, txt in links if not excluded(h, cfg)]
 
 
 def parse_popups(page_html):
@@ -171,13 +206,13 @@ def collect_web(cfg, t):
         ctx = browser.new_context(locale="ko-KR", user_agent=UA, viewport={"width": 1366, "height": 900})
         page = ctx.new_page()
 
-        # 1) 워드프레스 랜딩 · 애즈랜딩
-        for src, url in cfg.get("landings", {}).items():
+        # 1) 구글애즈 광고랜딩페이지
+        for src, _, _, url in LANDS:
             t.add(url, src, SOURCES[src])
             if not goto(page, url):
                 t.notes[src].append(f"{SOURCES[src]} 화면을 못 불러와 배너 주소를 못 모음")
                 continue
-            for href, text in external_links(page, cfg):
+            for href, text in external_links(page, cfg, t, src):
                 if not same_site(host_of(href), host_of(url)):
                     t.add(href, src, company_from(text))
 
@@ -192,23 +227,25 @@ def collect_web(cfg, t):
                 for p in pops:
                     href = urljoin(main, (p.get("href") or "").strip()) if (p.get("href") or "").strip() else ""
                     t.popups.append((p.get("title") or "제목 없음", href))
+                    href = real_url(href, t, "main") if href else ""
                     if href and not excluded(href, cfg):
                         t.add(href, "main", company_from(p.get("title", "")) or "팝업")
             # 화면에 실제로 떠 있는 팝업/모달 안의 링크도 함께 (설정값과 겹치면 한 번만)
             for href in page.eval_on_selector_all(
                     "[class*=popup i] a[href], [id*=popup i] a[href], [class*=modal i] a[href], dialog a[href]",
                     "els => els.filter(e => e.offsetParent).map(e => e.href)"):
+                href = real_url(href, t, "main")
                 if not excluded(href, cfg):
                     t.add(href, "main", "팝업")
             # 메인 화면에 노출되는 업체 배너(이미지 링크) — 업체 이름은 그림 설명(alt)에서
-            n0 = t.count("banner")
             for href, alt in page.eval_on_selector_all(
                     "a[href]",
                     "els => els.filter(e => e.querySelector('img')).map(e => [e.href, (e.querySelector('img').alt || e.getAttribute('aria-label') || e.innerText || '').trim()])"):
+                href = real_url(href, t, "banner")
                 if href.startswith("http") and not same_site(host_of(href), host_of(main)) \
                         and not excluded(href, cfg) and host_of(href) not in ("t.me", "telegram.me"):
-                    t.add(href, "banner", company_from(alt))
-            if t.count("banner") == n0:
+                    t.add(href, "banner", company_from(alt) or (alt if 0 < len(alt) <= 12 else ""))
+            if not t.count("banner"):
                 t.notes["banner"].append("메인 화면에서 업체 배너를 못 찾음(화면 구조 변경?)")
         else:
             t.notes["main"].append("메인 화면을 못 불러와 팝업·배너 주소를 못 모음")
@@ -217,14 +254,26 @@ def collect_web(cfg, t):
         purl = cfg["partners_url"]
         if goto(page, purl):
             details = set()
-            for href, text in external_links(page, cfg):
-                t.add(href, "partners", company_from(text))
-            for href in page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)"):
-                if re.search(r"/partners/events/ce-[\w-]+/?$", href) and same_site(host_of(href), host_of(purl)):
-                    details.add(href.split("#")[0])
+
+            def grab():  # 본문만 본다(화면 가장자리의 광고 배너는 '메인 배너'와 같은 것이라 뺌)
+                for href, text in external_links(page, cfg, t, "partners", "main a[href]"):
+                    t.add(href, "partners", company_from(text))
+                for href in page.eval_on_selector_all("main a[href]", "els => els.map(e => e.href)"):
+                    if re.search(r"/partners/events/ce-[\w-]+/?$", href) and same_site(host_of(href), host_of(purl)):
+                        details.add(href.split("#")[0])
+            grab()
+            # 업체 고르기 버튼을 하나씩 눌러 업체별 화면의 주소를 모은다
+            picks = page.locator("main button.cb-pick")
+            for i in range(picks.count()):
+                try:
+                    picks.nth(i).click(timeout=5000)
+                    page.wait_for_timeout(700)
+                    grab()
+                except Exception as ex:
+                    log("스폰서 업체 버튼 누르기 실패:", i, type(ex).__name__)
             for d in sorted(details):
                 if goto(page, d):
-                    for href, text in external_links(page, cfg):
+                    for href, text in external_links(page, cfg, t, "partners", "main a[href]"):
                         t.add(href, "partners", company_from(text))
             if not t.count("partners"):
                 t.notes["partners"].append("제휴업체 주소를 하나도 못 찾음(화면 구조 변경?)")
@@ -430,24 +479,25 @@ def build_summary(cfg, ipinfo, t, results):
     cnt = {k: sum(1 for r in results if r["status"] == k) for k in ICON}
 
     # 업체별: 사이트(스폰서·랜딩·팝업)에 걸린 주소 / 채널에 걸린 주소
+    lands = [k for k, *_ in LANDS]
+    keys = ("ref", "site", "banner", *lands, "channel")
     companies = {}
     for url, it in t.items.items():
         if it["sources"] == {"main"} and url == cfg["main_url"]:
             continue
-        if url in cfg.get("landings", {}).values() and it["sources"] <= {"landing", "ads"}:
+        if url in [u for *_, u in LANDS] and it["sources"] <= set(lands):
             continue
         name = it["company"] or dom(url)
-        c = companies.setdefault(name, {"ref": {}, "site": {}, "banner": {}, "land": {}, "ads": {}, "channel": {}})
+        c = companies.setdefault(name, {k: {} for k in keys})
         if "sheet" in it["sources"]:
             c["ref"][show(url)] = by_url[url]
         if it["sources"] & {"partners", "main"}:
             c["site"][show(url)] = by_url[url]
         if "banner" in it["sources"]:
             c["banner"][show(url)] = by_url[url]
-        if "landing" in it["sources"]:
-            c["land"][show(url)] = by_url[url]
-        if "ads" in it["sources"]:
-            c["ads"][show(url)] = by_url[url]
+        for k in lands:
+            if k in it["sources"]:
+                c[k][show(url)] = by_url[url]
         if "telegram" in it["sources"]:
             c["channel"][show(url)] = by_url[url]
             c.setdefault("_post", {})[show(url)] = max(post_no(p) for p in it["posts"]) if it["posts"] else 0
@@ -456,8 +506,8 @@ def build_summary(cfg, ipinfo, t, results):
         for other, c in companies.items():
             if other != name and "." not in other and any(
                     bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) == name
-                    for u in list(c["ref"]) + list(c["site"]) + list(c["banner"]) + list(c["land"]) + list(c["ads"]) + list(c["channel"])):
-                for k in ("ref", "site", "banner", "land", "ads", "channel"):
+                    for k in keys for u in c[k]):
+                for k in keys:
                     c[k].update(companies[name][k])
                 c.setdefault("_post", {}).update(companies[name].get("_post", {}))
                 companies[name] = None
@@ -473,22 +523,35 @@ def build_summary(cfg, ipinfo, t, results):
     def doms(urls):
         return {bare_host(host_of("https://" + re.sub(r"^https?://", "", u))) for u in urls}
 
+    where_keys = [("스폰서", "site"), ("메인 배너", "banner"), *[(short, k) for k, _, short, _ in LANDS], ("채널", "channel")]
     mismatch = []  # (업체, 종류, 설명) 종류: sheet_diff / no_sheet / not_posted
     for name, c in companies.items():
-        r, si, bn, la, ad, ch = (doms(c[k]) for k in ("ref", "site", "banner", "land", "ads", "channel"))
+        r = doms(c["ref"])
+        posted = any(c[k] for k in keys[1:])
         if r:
-            wrong = [w for w, d in (("스폰서", si), ("메인 배너", bn), ("워드프레스", la), ("애즈랜딩", ad), ("채널", ch)) if d and d != r]
+            wrong = [w for w, k in where_keys if c[k] and doms(c[k]) != r]
             refq = {re.split(r"[?#]", u, 1)[1] for u in c["ref"] if "?" in u}
-            noref = [w for w, k in (("스폰서", "site"), ("메인 배너", "banner"), ("워드프레스", "land"), ("애즈랜딩", "ads"), ("채널", "channel"))
+            noref = [w for w, k in where_keys
                      if refq and any(not any(q in u for q in refq) for u in c[k])]
             if wrong:
                 mismatch.append((name, "sheet_diff", "/".join(wrong) + " 주소가 시트와 다름"))
             elif noref:
                 mismatch.append((name, "no_ref", "/".join(noref) + " 주소에 레퍼럴 코드 빠짐"))
-            elif not (si or bn or la or ad or ch):
+            elif not posted:
                 mismatch.append((name, "not_posted", "스폰서 화면·랜딩·채널 어디에도 없음"))
-        elif si or bn or la or ad or ch:
+        elif posted:
             mismatch.append((name, "no_sheet", "시트에 없는 업체"))
+
+    # 곳마다 시트 업체가 다 보이는지. 하나라도 못 읽었으면 '모두 같음'이라고 하지 않는다
+    official = [n for n, c in companies.items() if c["ref"]]
+    same, missing = ["시트"], []
+    for w, k in where_keys:
+        w = {"스폰서": "스폰서 화면"}.get(w, w)
+        none = [n for n in official if not companies[n][k]]
+        if len(none) < len(official):
+            same.append(w)
+        if none and official:
+            missing.append((w, none if len(none) < len(official) else []))
 
     order = lambda kv: (0 if kv[1]["ref"] else 1, 0 if kv[1]["site"] else 1, kv[0])
     problems = []
@@ -507,7 +570,9 @@ def build_summary(cfg, ipinfo, t, results):
         "cnt": cnt, "total": len(results),
         "main": by_url.get(cfg["main_url"]), "main_dom": cfg["main_url"],
         "popups": t.popups,
-        "landings": [(SOURCES[k], u, by_url.get(u)) for k, u in cfg.get("landings", {}).items()],
+        "landings": [(name, u, by_url.get(u)) for _, name, _, u in LANDS],
+        "landkeys": [(k, name, short) for k, name, short, _ in LANDS],
+        "same": same, "missing": missing,
         "companies": sorted(companies.items(), key=order),
         "mismatch": mismatch, "problems": problems,
         "notes": [n for k in SOURCES for n in t.notes[k]],
@@ -534,7 +599,9 @@ PE = {
     "tg": ("5330237710655306682", "✈️"),
     "star": ("5395462686035168121", "⭐"),
 }
-SICON = {"up": "ok", "warn": "warn", "down": "down", "redir": "redir"}
+SLAND_NAME = "구글애즈 광고랜딩페이지"
+LANDS = []  # [(키, 이름, 짧은 이름, 주소)] — load_config 가 채운다
+ICON = {"up": "ok", "warn": "warn", "down": "down", "redir": "redir"}
 TAGNAME = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시", "no_ref": "레퍼럴 빠짐"}
 
 
@@ -587,7 +654,7 @@ def build_caption(S):
         if r and r["status"] == "up":
             ok.append(f"• {esc(label)} <code>{esc(url)}</code>")
     comps = S["companies"]
-    good = [n for n, cc in comps if all(r["status"] == "up" for k in ("ref", "site", "banner", "land", "ads", "channel") for r in cc[k].values())]
+    good = [n for n, cc in comps if all(r["status"] == "up" for k in cc for r in cc[k].values())]
     if comps:
         if len(good) == len(comps):
             ok.append(f"• 제휴업체 {len(comps)}곳 주소 전부 ({', '.join(esc(n) for n in good)})")
@@ -597,8 +664,11 @@ def build_caption(S):
         body += ["", f"{e('ok')} <b>정상</b>"] + ok
 
     detail = []
-    if not S["mismatch"]:
-        body += ["", f"{e('target')} <b>주소 비교</b> — 시트 · 스폰서 화면 · 메인 배너 · 랜딩 · 채널 모두 같음"]
+    if not S["mismatch"] and len(S["same"]) > 1:
+        body += ["", f"{e('target')} <b>주소 비교</b> — {esc(' · '.join(S['same']))} 모두 같음"]
+    if S["missing"]:
+        body += ["", f"{e('warn')} <b>업체 주소를 못 찾은 곳</b>"]
+        body += [f"• {esc(w)} — {esc(', '.join(names)) if names else '업체 전부 (직접 확인 필요)'}" for w, names in S["missing"]]
     if S["mismatch"]:
         comps = dict(S["companies"])
         rows = []
@@ -611,10 +681,9 @@ def build_caption(S):
                 rows.append("스폰서  " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["site"])))
             if cc["banner"]:
                 rows.append("메인배너 " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["banner"])))
-            if cc["land"]:
-                rows.append("워드프레스 " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["land"])))
-            if cc["ads"]:
-                rows.append("애즈랜딩 " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["ads"])))
+            for k, _, short in S["landkeys"]:
+                if cc[k]:
+                    rows.append(short + " " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc[k])))
             if cc["channel"]:
                 rows.append("채널    " + "  ".join(f"<code>{esc(u)}</code>" for u in sorted(cc["channel"])))
         detail = ["", f"{e('notice')} <b>시트 기준 주소 확인 필요 {len(S['mismatch'])}곳</b>",

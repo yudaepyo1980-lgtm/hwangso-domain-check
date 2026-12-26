@@ -74,8 +74,7 @@ def render(S, out_path):
     comps = S["companies"]
     mism = {n: kind for n, kind, _ in S["mismatch"]}
     LH = 40  # 주소 한 줄 높이
-    ROWS = [(lab, key) for lab, key in (("시트", "ref"), ("스폰서", "site"), ("배너", "banner"), ("WP랜딩", "land"), ("애즈", "ads"), ("채널", "channel"))
-            if key in ("ref", "site", "channel") or any(c[key] for _, c in comps)]
+    ROWS = [(lab, key) for lab, key in (("시트", "ref"), ("스폰서", "site"), ("배너", "banner"), *[(short, k) for k, _, short in S["landkeys"]], ("채널", "channel"))]
     row_h = []
     for name, c in comps:
         n = sum(max(len(c[k]), 1) for _, k in ROWS)
@@ -160,7 +159,7 @@ def render(S, out_path):
     if S.get("landings"):
         lh = 60 + len(S["landings"]) * 50
         d.rounded_rectangle((P, y, W - P, y + lh), radius=18, fill=PANEL)
-        d.text((P + 24, y + 22), "랜딩페이지", font=font(22, True), fill=SUB)
+        d.text((P + 24, y + 22), "구글애즈 광고랜딩페이지", font=font(22, True), fill=SUB)
         ly = y + 76
         for label, url, r in S["landings"]:
             st = r["status"] if r else "down"
@@ -179,7 +178,7 @@ def render(S, out_path):
     tagname = {"sheet_diff": "시트와 다름", "no_sheet": "시트에 없음", "not_posted": "미게시", "no_ref": "레퍼럴 빠짐"}
     d.rounded_rectangle((P, y, W - P, y + 50 + sum(row_h)), radius=18, fill=PANEL)
     d.text((c1, y + 25), "업체", font=font(21, True), fill=MUTED, anchor="lm")
-    d.text((c2, y + 25), "주소 (" + " · ".join({"시트": "시트 기준", "스폰서": "스폰서 화면", "배너": "메인 배너", "WP랜딩": "워드프레스 랜딩", "애즈": "애즈랜딩", "채널": "텔레그램 채널"}[l] for l, _ in ROWS) + ")", font=font(21, True), fill=MUTED, anchor="lm")
+    d.text((c2, y + 25), "주소 (" + " · ".join({"시트": "시트 기준", "스폰서": "스폰서 화면", "배너": "메인 배너", "채널": "텔레그램 채널"}.get(l, l) for l, _ in ROWS) + ")", font=font(21, True), fill=MUTED, anchor="lm")
     y += 50
     uf = font(23)
     for (name, c), h in zip(comps, row_h):
@@ -194,7 +193,7 @@ def render(S, out_path):
         refq = {x.split("?", 1)[1] for x in c["ref"] if "?" in x}
         for label, dct in [(lab, c[key]) for lab, key in ROWS]:
             pill(d, c2, ry - 14, label, font(17, True), SUB, mix(TEXT, 0.08), pad_x=9, h=28)
-            ux = c2 + 96
+            ux = c2 + 112
             if not dct:
                 d.text((ux, ry), "—", font=uf, fill=MUTED, anchor="lm")
                 ry += LH

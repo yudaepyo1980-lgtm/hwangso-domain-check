@@ -38,9 +38,8 @@
   "ignore_companies": [
     "투게더"
   ],
-  "landings": {
-    "landing": "https://cay778.com/",
-    "ads": "https://golfninjado.online/"
-  },
-  "landings_note": "cay778.com = 워드프레스 애즈광고 랜딩(happndrwe9283 와 같은 화면), golfninjado.online = 애즈광고 랜딩(2026-12-15 기준 DNS 미연결)"
+  "landings": [
+    "https://cay778.com/"
+  ],
+  "landings_note": "구글애즈 광고랜딩페이지 주소 목록. 1개면 '구글애즈 광고랜딩페이지', 2개 이상이면 적힌 순서대로 -1, -2 … 로 자동 표시"
 }
